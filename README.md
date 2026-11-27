@@ -51,6 +51,15 @@ light/dark, add-to-home-screen. Modes: `server` (shared via server.py), `local` 
 **For admins** (`#admin`; your admin email (App Secret `admin_emails`) becomes an admin on first sign-in): overview (people, projects,
 downloads), **Projects** (all projects, search, delete), feedback inbox, users, demo data (the examples).
 
+## Lifetime access ($34)
+
+A one-time $34 payment unlocks the paid features for good (branch `lifetime-34`, not deployed yet). The gate is **off until the App Secret `stripe_secret_key` is set**: until then everything is free and no prices or locks show. Setup: `APP_MAKER/money/lifetime/STRIPE_SETUP.md`. Sales: Admin -> Overview -> Lifetime sales. Buyers: Profile -> Lifetime access.
+
+- **Free:** trying any workbook in the studio with the live preview; one saved workbook (project); the app as one index.html without macros.
+- **Lifetime:** more saved workbooks (server: Projects.upload_workbook, copy_project, save_draft via _over_free; page: ss.keep_reply); the macro engine in the downloaded app and the offline LAN server zip (Studio/GetApp._download; built in the browser, so the check is page-side only); no watermark exists, so none was added.
+
+Code: `server_code/Lifetime.py`, `client_code/lifetime.py`, `Dialogs/LifetimeOffer`, `Dialogs/LifetimeSales` (shared, from APP_MAKER/template-forms: do not edit here), `server_code/lifetime_config.py` (this app's free/paid lists and caps), tables `lifetime_purchases` + `app_settings`.
+
 ## Setting it up in Anvil (once)
 
 1. In the Anvil editor: **Create app → Clone from GitHub**, and paste `https://github.com/arkulinskis/sheetsmith`.

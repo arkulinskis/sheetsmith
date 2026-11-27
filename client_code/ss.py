@@ -13,7 +13,7 @@ import anvil.js
 import anvil.server
 from anvil.js import window
 
-from . import state
+from . import lifetime, state
 
 SS = window.SS
 SE = window.SE
@@ -54,16 +54,29 @@ def read_workbook(file, keep):
     busy = SS.reading(file.name)
     try:
         media = anvil.js.to_media(file)
-        return state.call("upload_workbook" if keep else "inspect_workbook", media)
+        r = anvil.server.call("upload_workbook" if keep else "inspect_workbook", media)
     finally:
         busy.close()
+    return keep_reply(r)
+
+
+def keep_reply(r):
+    """A reply from upload_workbook / save_draft / copy_project: the lifetime offer when the free workbook is used
+    (lifetime access, 2026-11-27), the problem as a toast like state.call, else the reply."""
+    if isinstance(r, dict) and r.get("locked"):
+        lifetime.gate("Unlimited workbooks")
+        return None
+    if isinstance(r, dict) and r.get("ok") is False:
+        state.toast(r.get("error") or "That didn't work.", "error")
+        return None
+    return r
 
 
 def save_draft(settings):
     d = _draft["d"]
     if not d:
         return None
-    return state.call("save_draft", anvil.js.to_media(d["file"]), settings)
+    return keep_reply(anvil.server.call("save_draft", anvil.js.to_media(d["file"]), settings))
 
 
 def draft():

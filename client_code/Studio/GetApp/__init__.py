@@ -4,7 +4,7 @@ from anvil import *
 from anvil.js import window
 
 from ._anvil_designer import GetAppTemplate
-from ... import ss, state, studio
+from ... import lifetime, ss, state, studio
 
 STEPS = {
     "win": ["Unzip it", "Right-click the zip > Extract All. Put the folder on the computer that will share the app.",
@@ -20,6 +20,14 @@ STEPS = {
 def _default_os():
     p = str(window.navigator.platform or "")
     return "mac" if "Mac" in p else "linux" if "Linux" in p else "win"
+
+
+def _has_macros(st):
+    """Does this workbook have VBA procedures the downloaded app would run? (lifetime gate on the macro engine)"""
+    try:
+        return bool(ss.SS.analysis(st.bp).vba.procs.length)
+    except Exception:
+        return True
 
 
 class GetApp(GetAppTemplate):
@@ -170,6 +178,12 @@ class GetApp(GetAppTemplate):
     # ---- the download
     def _download(self, html_only, button):
         st = studio.cur()
+        # lifetime access (2026-11-27): the zip (the offline LAN server) and running macros/events in the downloaded
+        # app need lifetime access once the gate is on; index.html without macros stays free. Gate off = no change.
+        if not html_only and not lifetime.gate("The offline LAN server"):
+            return
+        if (self.macros_box.checked or self.events_box.checked) and _has_macros(st) and not lifetime.gate("The macro engine"):
+            return
         button.enabled = False
         try:
             name = ss.SS.download(st.bp, st.js_settings(), html_only)

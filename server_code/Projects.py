@@ -15,9 +15,11 @@ import anvil.tables as tables
 
 from . import common as C
 from . import Blueprint, DemoData, WorkbookReader
+from . import Lifetime
 
 MAX_FILE = WorkbookReader.MAX_FILE
 MAX_PROJECTS = 60
+FREE_PROJECTS = 1  # lifetime access (2026-11-27): one saved workbook free once the gate is on, more need lifetime access
 MAX_SETTINGS = 300000
 OK_TYPES = (".xlsx", ".xlsm", ".xltx", ".xltm")
 
@@ -111,6 +113,11 @@ def inspect_workbook(media):
     return C.ok(blueprint=bp, file={"name": name, "size": len(data)})
 
 
+def _over_free(me):
+    """Lifetime access: is this person at the free limit of saved workbooks? (Never while the gate is off.)"""
+    return not Lifetime.unlocked(me) and len(app_tables.projects.search(owner=me)) >= FREE_PROJECTS
+
+
 @anvil.server.callable(require_user=True)
 def upload_workbook(media, name=None):
     me = C.require_user()
@@ -118,6 +125,8 @@ def upload_workbook(media, name=None):
         return C.fail("That's a lot of uploads in one hour. Please try again a bit later.")
     if len(app_tables.projects.search(owner=me)) >= MAX_PROJECTS:
         return C.fail("You have %d projects, the most there can be. Delete an old one first." % MAX_PROJECTS)
+    if _over_free(me):
+        return dict(C.fail(Lifetime.LOCKED_MESSAGE), locked=True)
     fname, data, problem = _file_of(media)
     if problem:
         return C.fail(problem)
@@ -224,6 +233,8 @@ def copy_project(project_id):
         return C.fail(problem)
     if len(app_tables.projects.search(owner=me)) >= MAX_PROJECTS:
         return C.fail("You have %d projects, the most there can be. Delete an old one first." % MAX_PROJECTS)
+    if _over_free(me):
+        return dict(C.fail(Lifetime.LOCKED_MESSAGE), locked=True)
     if C.rate_limited("copy", 30, 3600):
         return C.fail("That's a lot of copies in one hour. Please try again later.")
     now = C.now()

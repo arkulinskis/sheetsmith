@@ -48,6 +48,11 @@ class Admin(AdminTemplate):
     def _projects_changed(self, **event_args):
         self._projects(self.psearch_box.text)
 
+    @handle("lifetime_button", "click")
+    def lifetime_button_click(self, **event_args):
+        from ...Dialogs.LifetimeSales import LifetimeSales
+        alert(LifetimeSales(), buttons=[], role="app-dialog", large=True)
+
     @handle("psearch_box", "pressed_enter")
     def psearch_box_pressed_enter(self, **event_args):
         self._projects(self.psearch_box.text)

@@ -26,6 +26,8 @@ def me():
 
 def set_me(value):
     _state["me"] = value or None
+    from . import lifetime   # signed in or out: ask again whether lifetime access is unlocked
+    lifetime.reset()
 
 
 def is_admin():

@@ -168,7 +168,7 @@ class Project(ProjectTemplate):
                 state.toast("Sign up (free) to keep your own copy.")
                 router.go("auth", "signup")
                 return
-            r = state.call("copy_project", st.project["id"])
+            r = ss.keep_reply(anvil.server.call("copy_project", st.project["id"]))
             if r:
                 if st.settings:
                     state.call_quiet("save_settings", r["id"], st.settings)
