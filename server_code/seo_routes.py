@@ -63,7 +63,7 @@ SEO = {
   ]
  ],
  "free": False,
- "site": "https://sheetsmith.anvil.app",
+ "site": "https://sheetsmith.arvioffice.com",
  "updated": "2026-11-16",
  "icon": "icon-512.png",
  "colors": {
