@@ -5,7 +5,9 @@ from ._anvil_designer import LandingTemplate
 from ... import router, ss, state
 
 # The app's video on the Addanapp YouTube channel (APP_MAKER/youtube/manifest.json), shown in the Watch section.
-YT_VIDEO = "KvFAg0fOglU"
+YT_VIDEO = "BNF33R1fzeM"
+# The step-by-step how-to video (APP_MAKER/youtube/watch_both.py), the second frame in the Watch section.
+YT_HOWTO = "BpSqTmYHbJ0"
 
 
 class Landing(LandingTemplate):
@@ -27,6 +29,7 @@ class Landing(LandingTemplate):
         self.drop.add_event_handler("file_chosen", self._file)
         self.dom_nodes["ba_range"].addEventListener("input", self._slide)
         self.dom_nodes["yt_cover"].addEventListener("click", self._play)
+        self.dom_nodes["yt_cover_howto"].addEventListener("click", self._play_howto)
         d = state.call_quiet("get_projects") or {"examples": []}
         self.examples_panel.items = d["examples"]
         self.no_examples.visible = not d["examples"]
@@ -41,6 +44,12 @@ class Landing(LandingTemplate):
             'title="Sheetsmith video" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen '
             'referrerpolicy="strict-origin-when-cross-origin"></iframe>')
 
+    def _play_howto(self, event):
+        """Swap the how-to video's cover for YouTube's player (privacy-enhanced); nothing loads from YouTube before this click."""
+        self.dom_nodes["yt_frame_howto"].innerHTML = (
+            '<iframe src="https://www.youtube-nocookie.com/embed/' + YT_HOWTO + '?autoplay=1&rel=0&playsinline=1" '
+            'title="Sheetsmith how-to video" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen '
+            'referrerpolicy="strict-origin-when-cross-origin"></iframe>')
     def _file(self, file, **event_args):
         if state.me():
             r = ss.read_workbook(file, keep=True)
