@@ -32,7 +32,7 @@
           <anvil-component type="Button" name="download_button" prop:text="Download the app (.zip)" prop:role='["btn", "btn-primary", "btn-lg", "ic-download"]'></anvil-component>
           <anvil-component type="Button" name="html_button" prop:text="Just index.html" prop:role='["btn", "ic-globe"]'></anvil-component>
         </div>
-        <p class="ui-hint">Free, no account needed for the app itself. It runs offline on your network: nothing calls home.</p>
+        <anvil-component type="Label" name="price_hint" prop:role='["fine-print"]' prop:text="Free, no account needed for the app itself. It runs offline on your network: nothing calls home."></anvil-component>
       </div>
     </div>
     <div class="ui-card">
@@ -56,7 +56,7 @@
         <li>README.txt<span>the details</span></li>
         <li>FOR-IT.txt<span>for your IT team</span></li>
       </ul>
-      <p class="muted small st-data-note">Data lives in <code>data/app.db</code> on that computer, with a backup every day. Export to Excel from the app any time.</p>
+      <p class="muted small st-data-note">Data lives in <code>data/app.db</code> on that computer, with a backup every day. The app's Backups page shows what each copy holds and brings it back, all of it or one table. Export to Excel from the app any time.</p>
     </div>
     <div class="ui-card st-it">
       <h2 class="st-h">For your IT team</h2>
@@ -65,7 +65,7 @@
         <li><b>No internet.</b> The page loads nothing from outside, and <code>server.py</code> makes no outgoing calls.</li>
         <li><b>One Python file</b>, standard library only. Nothing to install, nothing written outside its folder.</li>
         <li><b>Macros run sandboxed</b> in the browser page, not in Office: no files, other programs or network.</li>
-        <li><b>Local network only:</b> one port <code><anvil-component type="Label" name="it_port" prop:role='["t"]'></anvil-component></code>, optional PIN, daily backups, a who-changed-what log.</li>
+        <li><b>Local network only:</b> one port <code><anvil-component type="Label" name="it_port" prop:role='["t"]'></anvil-component></code>, optional PIN, daily backups that restore from inside the app, a who-changed-what log.</li>
       </ul>
       <div class="ui-row">
         <anvil-component type="Button" name="it_button" prop:text="Download the IT note" prop:role='["btn", "ic-download"]'></anvil-component>

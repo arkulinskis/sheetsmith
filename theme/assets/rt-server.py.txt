@@ -461,7 +461,7 @@ class Store(object):
             if not m:
                 continue
             st = os.stat(os.path.join(self.folder, name))
-            at = m.group(1) + ("T%s:%s:%s" % (m.group(2)[:2], m.group(2)[2:4], m.group(2)[4:]) if m.group(2) else "")
+            at = "%sT%s:%s:%s" % (m.group(1), m.group(2)[:2], m.group(2)[2:4], m.group(2)[4:]) if m.group(2) else ""  # a day's copy has no time
             out.append({"id": name, "day": m.group(1), "at": at, "kind": m.group(3) or "day", "size": st.st_size,
                         "made": dt.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")})
         out.sort(key=lambda x: x["at"] or x["day"] + "T00:00:00", reverse=True)

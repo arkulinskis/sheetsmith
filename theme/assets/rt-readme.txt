@@ -29,10 +29,14 @@ NO PYTHON YET?
 YOUR DATA
   Everything is saved on the computer that runs server.py, in data/app.db, with a copy every day in
   data/backups. Nothing is sent to the internet.
+  Two people change the same thing: the app shows both versions and asks which one to keep.
+  Something went wrong, or a row was deleted: open Backups in the app, look inside a copy, and put back
+  all of it or one table. A copy of how things are is made first, so that can be undone as well.
   Excel copy any time: in the app, Export > Excel workbook.
   Start over with the workbook's data:   python server.py --reset    (the old data is kept in data/backups)
   Moving to another computer: copy the whole folder, data folder included.
   A new version from Sheetsmith: replace index.html and server.py, keep the data folder. Your data stays.
+  (Columns that moved in the workbook are matched by name; a copy is made before.)
 
 OPTIONS
   python server.py --port 9000      use another port

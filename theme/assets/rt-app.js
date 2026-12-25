@@ -394,7 +394,7 @@
     }
     var cs = b.conflicts, picks = {}, others = b.ops.filter(function (o) { return o.t === 'rset' || o.t === 'cell'; }).filter(function (o) { return !cs.some(function (c) { return opKey(c) === opKey(o); }); });
     var who = cs[0].who || 'Someone', name = cs[0].tb ? rowName(cs[0].tb, cs[0].id) : '';
-    var m = modal('<h2>' + esc(who + ' changed this while you were working on it') + '</h2><p class="muted">Nothing is lost: both versions are here. Choose which one stays' + (name ? ' in <b>' + esc(name) + '</b>' : '') + '.</p>' +
+    var m = modal('<h2 tabindex="-1" autofocus>' + esc(who + ' changed this while you were working on it') + '</h2><p class="muted">Nothing is lost: both versions are here. Choose which one stays' + (name ? ' in <b>' + esc(name) + '</b>' : '') + '.</p>' +
       cs.map(function (c, k) {
         var o = b.ops[c.i] || b.ops.filter(function (x) { return opKey(x) === opKey(c); })[0];
         return '<fieldset class="clash"><legend>' + esc(opPlace(c).label) + '</legend>' +
@@ -759,7 +759,6 @@
       });
       preview();
     };
-    if (recHook) { recHook(); if (store.poll) store.poll(); }
     var histEl = m.el.querySelector('[data-hist]');
     if (histEl) histEl.addEventListener('toggle', function () {
       if (!histEl.open || histEl.getAttribute('data-loaded')) return;
@@ -868,6 +867,7 @@
         toast('Deleted');
       });
     });
+    if (recHook) { recHook(); if (store.poll) store.poll(); }
   }
   /* ------------------------------------------------------------------------------------ paste rows */
   /* Rows copied from Excel (tab-separated) or a CSV file's text: matched to the table's columns by their headings

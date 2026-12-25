@@ -2,23 +2,37 @@
   <anvil-block slot="content">
     <div class="page-landing">
       <section class="lp-hero">
-        <div class="ui-wrap">
-          <h1>Your workbook, <em>forged into an app</em> your whole team can use</h1>
-          <p class="lp-lead">Drop in an Excel file with its tables, rules and VBA macros. Sheetsmith turns it into a web app and a tiny Python server that runs on any computer on your network, so phones, tablets and laptops all share the same live data.</p>
+        <div class="ui-wrap nd-split">
+          <div>
+            <h1>Your workbook, <em>forged into an app</em> your whole team can use</h1>
+            <p class="lp-lead">Drop in an Excel file with its tables, rules and VBA macros. Sheetsmith turns it into a web app and a tiny Python server that runs on any computer on your network, so phones, tablets and laptops all share the same live data.</p>
+            <div class="lp-proof">
+              <span><i class="ic ic-check"></i>Nothing to install for your team</span>
+              <span><i class="ic ic-check"></i>Runs on your own network</span>
+              <span><i class="ic ic-check"></i>Your data stays with you</span>
+            </div>
+          </div>
           <div class="lp-cta">
-            <anvil-component type="Sheetsmith.Components.DropZone" name="drop" prop:title="Try it now: drop a workbook" prop:sub="No account needed. The file is read, not kept."></anvil-component>
+            <anvil-component type="Sheetsmith.Components.DropZone" name="drop" prop:title="Will yours convert? Drop it here" prop:sub="A full report in seconds. No account needed: the file is read, not kept."></anvil-component>
             <div class="alt">
               <a class="ui-btn" href="#auth/signup" anvil:name="signup_link">Create a free account</a>
               <a class="ui-btn" href="#home" anvil:name="projects_link"><i class="ic ic-grid"></i>Your projects</a>
               <span>or open an example below</span>
             </div>
           </div>
-          <div class="lp-proof">
-            <span><i class="ic ic-check"></i>Nothing to install for your team</span>
-            <span><i class="ic ic-check"></i>Runs on your own network</span>
-            <span><i class="ic ic-check"></i>Your data stays with you</span>
-          </div>
+        </div>
+      </section>
 
+      <section class="lp-fold nd-tint">
+        <div class="ui-wrap">
+          <div class="lp-side"><h2>Every sheet becomes a screen</h2><p>This is a made-up bakery's order book. Pick a sheet to see what it turns into and which sheets it reads from. Drop your own workbook and you get this picture of yours.</p></div>
+          <anvil-component type="Sheetsmith.Components.SheetFold" name="fold"></anvil-component>
+        </div>
+      </section>
+
+      <section class="lp-section">
+        <div class="ui-wrap">
+          <div class="lp-side"><h2>Same orders, better hands</h2><p>Slide to compare the sheet with the app it becomes.</p></div>
           <!-- Before/after stage: left of the handle is the workbook, right of it the app it became. Drag the handle (or use
                the arrow keys on it) to compare. Both sides show the same orders, so the comparison is honest. -->
           <div class="lp-ba" anvil:dom-node="ba">
@@ -70,9 +84,9 @@
         <div class="ui-wrap">
           <div class="lp-head"><h2>How it works</h2><p>From a workbook on your desktop to an app on every phone in the building, in a few minutes.</p></div>
           <div class="lp-steps">
-            <div class="ui-card lp-step"><h3>Drop in your workbook</h3><p class="muted">Sheetsmith reads every sheet: tables, formulas, dropdowns and checks, conditional colours, buttons and the VBA behind them.</p></div>
-            <div class="ui-card lp-step"><h3>Shape the app</h3><p class="muted">Rename screens, pick columns and types, choose which macros become buttons. Preview the real app as a phone or a laptop.</p></div>
-            <div class="ui-card lp-step"><h3>Run it on your network</h3><p class="muted">Download a zip, double-click the start file, and open the address it shows on every device on your Wi-Fi.</p></div>
+            <div class="lp-step"><h3>Drop in your workbook</h3><p class="muted">Sheetsmith reads every sheet: tables, formulas, dropdowns and checks, conditional colours, buttons and the VBA behind them.</p></div>
+            <div class="lp-step"><h3>Shape the app</h3><p class="muted">Rename screens, pick columns and types, choose which macros become buttons. Preview the real app as a phone or a laptop.</p></div>
+            <div class="lp-step"><h3>Run it on your network</h3><p class="muted">Download a zip, double-click the start file, and open the address it shows on every device on your Wi-Fi.</p></div>
           </div>
         </div>
       </section>
@@ -94,13 +108,38 @@
         </div>
       </section>
 
+      <section class="lp-section nd-tint" id="safe">
+        <div class="ui-wrap lp-safe nd-split">
+          <div>
+            <h2>Two people, one order, nothing lost</h2>
+            <p class="lp-safe-lead">A shared spreadsheet keeps whoever saved last. Here the app notices, shows both versions and lets a person decide.</p>
+            <div class="nd-rows">
+              <div><h3>It asks before it overwrites</h3><p class="muted">Changes to different fields are simply both kept. The same field changed twice becomes a question, with names.</p></div>
+              <div><h3>You see who's here</h3><p class="muted">Faces at the top show who has the app open, and who is on the same row as you.</p></div>
+              <div><h3>Any day comes back</h3><p class="muted">A copy every day. Compare it with now, restore all of it or one table, and undo that too: a fresh copy is made first.</p></div>
+            </div>
+          </div>
+          <figure class="lp-clash">
+            <div class="lp-clash-in" aria-hidden="true">
+              <b>Marta changed this order while you were editing</b>
+              <div class="row"><span>Qty</span><i>was 6</i></div>
+              <div class="opts"><span class="on"><small>Yours</small>8</span><span><small>Marta's</small>12</span></div>
+              <div class="row"><span>Status</span><i>was New</i></div>
+              <div class="opts"><span><small>Yours</small>Baking</span><span class="on"><small>Marta's</small>Ready</span></div>
+              <div class="done">Save my choices</div>
+            </div>
+            <figcaption class="muted small">An illustration of the question the app asks when two people change the same fields.</figcaption>
+          </figure>
+        </div>
+      </section>
+
       <section class="lp-section">
         <div class="ui-wrap lp-server">
           <div>
             <h2>A server the size of a file</h2>
             <p class="muted lp-server-lead">The download is a folder with your app and one Python file, <code>server.py</code>. No database to set up, no cloud account, no monthly bill. Leave it running on an office PC, a Mac mini or a Raspberry Pi.</p>
             <div class="lp-list">
-              <div><i class="ic ic-database"></i><div><b>Saves everything in SQLite</b><span>One file, with a backup every day. Copy the folder to move it.</span></div></div>
+              <div><i class="ic ic-database"></i><div><b>Saves everything in SQLite</b><span>One file, with a backup every day that you restore from inside the app.</span></div></div>
               <div><i class="ic ic-clock"></i><div><b>Knows who changed what</b><span>An activity list for the whole team, with names.</span></div></div>
               <div><i class="ic ic-lock"></i><div><b>Optional PIN</b><span>Keep the app to the people who know the code.</span></div></div>
               <div><i class="ic ic-phone"></i><div><b>Add to home screen</b><span>On phones it opens full screen, like an app.</span></div></div>
@@ -125,7 +164,8 @@
             <details><summary>Is my workbook stored?</summary><p>When you try Sheetsmith without an account, the file is read and set aside: nothing is kept. When you save a project, the workbook is stored in your account so you can change the app later. You can delete it any time.</p></details>
             <details><summary>Does the app need the internet?</summary><p>No. Once downloaded it runs entirely on your network: the server, the formulas and the macros all run on your own computers.</p></details>
             <details><summary>Which VBA works?</summary><p>The everyday kind: subs and functions, If/Select/For/Do, Range, Cells, worksheets, tables (ListObjects), MsgBox and InputBox, Dictionary, string and date functions, WorksheetFunction, and the Worksheet_Change event. The Macros tab checks every procedure and tells you exactly what would not run.</p></details>
-            <details><summary>Can several people change things at once?</summary><p>Yes. Each change is sent to the server and everyone else sees it within a few seconds. Rows are kept separately, so two people adding orders at the same time don't overwrite each other.</p></details>
+            <details><summary>Can several people change things at once?</summary><p>Yes. Everyone sees a change within a few seconds. Two people editing different fields of one row are both kept; if they change the same field, the second person sees both versions and picks. Deleted rows can be brought back from the activity list.</p></details>
+            <details><summary>What if the Wi-Fi drops, or the computer with the server restarts?</summary><p>Changes wait on the phone or laptop and are sent when the server answers again, each one once. Only a browser with its storage switched off can't hold them, and it says so.</p></details>
             <details><summary>How big can the workbook be?</summary><p>Up to 12 MB, with up to 3,000 rows per sheet. That covers most workbooks people use as apps; bigger data is better off in a real database.</p></details>
             <details><summary>Is it secure?</summary><p>The app is meant for networks you trust (home, office, shop). Anyone on the network can open it unless you set a PIN. It never sends your data anywhere.</p></details>
           </div>

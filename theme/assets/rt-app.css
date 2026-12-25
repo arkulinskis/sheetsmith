@@ -222,6 +222,7 @@ table.sheet td input { width: 100%; min-height: 0; padding: 2px 4px; border-radi
 .clash label:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
 .clash label:focus-within { outline: 3px solid color-mix(in srgb, var(--brand) 50%, transparent); outline-offset: 2px; }
 .clash input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--brand); flex: none; outline: none; }
+.modal h2:focus { outline: none; }
 .clash small { display: block; color: var(--muted); font-size: .82rem; }
 .clash b { font-size: 1.1rem; overflow-wrap: anywhere; }
 .mine-list { background: var(--surface-2); border-radius: 12px; padding: 12px 14px; }

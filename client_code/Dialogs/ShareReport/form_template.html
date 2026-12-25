@@ -1,0 +1,17 @@
+<div class="ui dlg-share">
+  <h2 class="dlg-h">Share this report</h2>
+  <div class="ui-stack">
+    <p class="muted">Anyone with the link sees whether the workbook converts, its counts, and the names of its sheets, columns and macros. Cell values, the file and your name are never in it.</p>
+    <anvil-component type="CheckBox" name="hide_box" prop:text="Leave the names out: show Sheet 1, Column 1" prop:role='["switch"]'></anvil-component>
+    <div anvil:name="link_part" class="dlg-link">
+      <anvil-component type="TextBox" name="link_box"></anvil-component>
+      <anvil-component type="Button" name="copy_button" prop:text="Copy" prop:role='["btn", "ic-copy"]'></anvil-component>
+    </div>
+    <anvil-component type="Label" name="status" prop:role='["fine-print"]'></anvil-component>
+    <div class="ui-row end">
+      <anvil-component type="Button" name="stop_button" prop:text="Stop sharing" prop:role='["btn", "btn-danger"]'></anvil-component>
+      <anvil-component type="Button" name="close_button" prop:text="Close" prop:role='["btn", "btn-ghost"]'></anvil-component>
+      <anvil-component type="Button" name="make_button" prop:text="Make a link" prop:role='["btn", "btn-primary", "ic-link"]'></anvil-component>
+    </div>
+  </div>
+</div>

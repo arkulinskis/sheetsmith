@@ -3,7 +3,7 @@ import anvil.server
 from anvil.js import window
 
 from ._anvil_designer import ProjectTemplate
-from ... import router, ss, state, studio
+from ... import lifetime, router, ss, state, studio
 
 TABS = ["overview", "screens", "rules", "macros", "preview", "get"]
 
@@ -168,7 +168,7 @@ class Project(ProjectTemplate):
                 state.toast("Sign up (free) to keep your own copy.")
                 router.go("auth", "signup")
                 return
-            r = state.call("copy_project", st.project["id"])
+            r = ss.keep_reply(anvil.server.call("copy_project", st.project["id"]))
             if r:
                 if st.settings:
                     state.call_quiet("save_settings", r["id"], st.settings)
@@ -191,6 +191,16 @@ class Project(ProjectTemplate):
                     st.project = r["project"]
                     self._draw()
                     state.toast("Renamed", "ok")
+        elif what == "replace":
+            from ...Dialogs.ReplaceBook import ReplaceBook
+            file = alert(ReplaceBook(), buttons=[], role="app-dialog", dismissible=True)
+            if file:
+                st.flush()
+                r = ss.replace_workbook(st.project["id"], file, st.app_id())
+                if r:
+                    st.bp, st.project, st.settings = ss.blueprint(r["blueprint"]), r["project"], r["settings"]
+                    self._draw()
+                    state.toast("Your project now uses " + str(file.name), "ok")
         elif what == "reread":
             r = state.call("reread_project", st.project["id"])
             if r:
@@ -200,11 +210,13 @@ class Project(ProjectTemplate):
         elif what == "reset":
             if confirm("Names, order, columns, buttons, colour and download options go back to what Sheetsmith found.",
                        title="Undo all your changes?", buttons=[("Cancel", False), ("Undo them", True)], role="app-dialog"):
-                st.settings = {}
+                st.settings = {"appId": st.settings["appId"]} if st.settings.get("appId") else {}  # the app's identity stays: its saved data hangs on it
                 st.changed(True)
                 self._draw()
         elif what == "delete":
-            if confirm("The workbook and your changes are deleted from Sheetsmith. Apps you already downloaded keep working.",
+            counts = lifetime.gate_on() and not lifetime.unlocked(was_free=True) and st.project.get("downloads") and not st.project.get("copy")
+            if confirm("The workbook, your changes and any shared report are deleted from Sheetsmith. Apps you already downloaded keep working."
+                       + (" You downloaded this app, so it still counts as your free workbook." if counts else ""),
                        title="Delete this project?", buttons=[("Cancel", False), ("Delete", True)], role="app-dialog"):
                 if state.call("delete_project", st.project["id"]) is not None:
                     state.toast("Deleted")

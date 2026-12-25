@@ -1,3 +1,5 @@
+import json
+
 from anvil import *
 import anvil.js
 
@@ -9,10 +11,16 @@ YT_VIDEO = "BNF33R1fzeM"
 # The step-by-step how-to video (APP_MAKER/youtube/watch_both.py), the second frame in the Watch section.
 YT_HOWTO = "BpSqTmYHbJ0"
 
+# The guest example for the folding workbook: SS.structure() of the Juniper Bakery example (names and counts only).
+EXAMPLE = json.loads("""{"title":"Juniper Bakery order book","file":"Juniper Bakery orders.xlsm","color":"#1D7A4F","sheets":[{"name":"Orders","screen":"Orders","more":0,"kind":"table","kindLabel":"List + form","hidden":false,"cols":["Order #","Date","Customer","Phone","Item","Qty","Unit price","Total","Ready by","Status","Notes"],"ncols":11,"rows":13,"formulas":30,"rules":5,"buttons":["New order","Mark baking ready","Archive delivered"]},
+{"name":"Menu","screen":"Menu","more":0,"kind":"table","kindLabel":"List + form","hidden":false,"cols":["Item","Category","Price","In stock","Allergens","Sold"],"ncols":6,"rows":10,"formulas":11,"rules":3,"buttons":[]},
+{"name":"Summary","screen":"Summary","more":0,"kind":"form","kindLabel":"Results","hidden":false,"cols":["Orders taken today","Due today","Open orders","Late orders","Sales this month","Average order","Archived sales","Best seller","Out of stock"],"ncols":9,"rows":0,"formulas":9,"rules":0,"buttons":[]},
+{"name":"Archive","screen":"Archive","more":0,"kind":"table","kindLabel":"List + form","hidden":false,"cols":["Order #","Date","Customer","Item","Qty","Total","Archived on"],"ncols":7,"rows":3,"formulas":0,"rules":0,"buttons":[]}],"links":[{"from":"Menu","to":"Orders","n":15},{"from":"Orders","to":"Menu","n":11},{"from":"Orders","to":"Summary","n":6},{"from":"Menu","to":"Summary","n":2},{"from":"Archive","to":"Summary","n":1}]}""")
+
 
 class Landing(LandingTemplate):
-    """#landing (Persuade): the promise with a drop zone (visitors try a workbook without an account: inspect_workbook
-    reads it without saving and the studio opens on #project/draft), the before/after slider, the Watch section, the
+    """#landing (Persuade): the promise beside a drop zone (visitors try a workbook without an account: inspect_workbook
+    reads it without saving and the studio opens on #project/draft), a labelled example workbook folding into its app, the before/after slider, the Watch section, the
     examples, how it works, what converts, the server, questions. Static copy lives in the template."""
 
     def __init__(self, args=(), **properties):
@@ -26,6 +34,7 @@ class Landing(LandingTemplate):
             anvil.js.get_dom_node(self.band_link).textContent = "Open your projects"
         n = int(ss.SE.FUNCTIONS.length) // 10 * 10
         self.fn_count.text = "More than %d Excel functions" % n
+        self.fold.load(EXAMPLE)
         self.drop.add_event_handler("file_chosen", self._file)
         self.dom_nodes["ba_range"].addEventListener("input", self._slide)
         self.dom_nodes["yt_cover"].addEventListener("click", self._play)

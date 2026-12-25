@@ -1,0 +1,17 @@
+<anvil-form layout="Sheetsmith.Layouts.Shell">
+  <anvil-block slot="content">
+    <div class="ui-wrap rp">
+      <anvil-component type="Label" name="title" prop:role='["page-title"]'></anvil-component>
+      <anvil-component type="Label" name="about" prop:role='["lead-muted"]'></anvil-component>
+      <anvil-component type="Sheetsmith.Components.ReportView" name="view"></anvil-component>
+      <div class="nd-split rp-own" anvil:name="own_part">
+        <div><h2>Check your own workbook</h2><p class="muted">Drop it in and get the same report in a few seconds. No account needed: the file is read, not kept.</p></div>
+        <anvil-component type="Sheetsmith.Components.DropZone" name="drop" prop:title="Will yours convert?" prop:sub=".xlsx or .xlsm, up to 12 MB."></anvil-component>
+      </div>
+      <div anvil:name="gone_part" class="rp-gone">
+        <anvil-component type="Label" name="gone_text"></anvil-component>
+        <a class="ui-btn primary" href="#landing">What is Sheetsmith?</a>
+      </div>
+    </div>
+  </anvil-block>
+</anvil-form>

@@ -37,6 +37,11 @@ class Admin(AdminTemplate):
         self.demo_line.text = "Demo data is %s (%d demo people). Manage it in the Demo data tab." % (
             d["demo"]["state"], d["demo"]["counts"].get("users", 0))
 
+    @handle("lifetime_button", "click")
+    def lifetime_button_click(self, **event_args):
+        from ...Dialogs.LifetimeSales import LifetimeSales
+        alert(LifetimeSales(), buttons=[], role="app-dialog", large=True)
+
     # ---- projects (every saved project; admins can open or delete them)
     def _projects(self, query=None):
         d = state.call("admin_projects", query or None)

@@ -7,7 +7,7 @@ internet and nothing needs installing except Python. Below is everything it does
 WHAT IT IS
   index.html   One web page: the app (HTML, CSS, JavaScript, the data inline). No external scripts, fonts or
                trackers: it loads nothing from the internet.
-  server.py    One Python file, standard library only (Python 3.8+, no pip packages). Read it: about 800 lines.
+  server.py    One Python file, standard library only (Python 3.8+, no pip packages). Read it: about 1200 lines.
                It serves index.html and keeps the shared data in SQLite.
 
 NETWORK
@@ -21,7 +21,10 @@ NETWORK
 
 DATA
   data/app.db            the shared data (SQLite, WAL mode), next to server.py
-  data/backups/          a JSON copy every day; the last 30 are kept
+  data/backups/          a JSON copy at the start of every day, and before a restore, an update or a reset; the last
+                         30 of each are kept. People can put one back from the app (Backups); it is logged by name
+  Simultaneous edits     each save carries the value the person started from; the server refuses it if that value has
+                         changed since, and the person chooses. One server per folder (a second start stops itself)
   Activity log           who changed what (the name people type in, before and after values), in data/app.db;
                          downloadable as CSV from the app
   Remove it completely:  stop it (Ctrl+C) and delete the folder. It writes nothing anywhere else: no registry,

@@ -230,6 +230,77 @@ as_user(admin)
 ok(call("admin_delete_project", d["id"]))
 assert T.projects.get_by_id(d["id"]) is None
 
+# ---------------------------------------------------------------------------------- shared reports
+as_user(ana)
+sheets = [{"name": "Orders", "screen": "Orders", "kind": "table", "kindLabel": "List + form", "cols": ["Customer", "Secret margin"], "ncols": 2, "rows": 13, "formulas": 3,
+           "rules": 1, "buttons": ["Fire Bob"], "hidden": False, "more": 0, "values": ["leak"]}, {"name": "Summary", "screen": "Sum", "kind": "odd", "cols": "x", "ncols": -4, "rows": "9"}, "junk"]
+rep = {"level": "mostly", "answer": "Yes, with 1 thing to check", "rows": 13, "email": "ana@example.com", "counts": [{"n": 3, "of": 4, "label": "formulas", "note": ""}],
+       "notes": [{"lead": "Orders!B2", "text": "uses CUBEVALUE", "kind": "warn"}],
+       "structure": {"title": "Juniper", "file": "Juniper.xlsm", "color": "red;}", "sheets": sheets, "links": [{"from": "Orders", "to": "Summary", "n": 2}, {"from": "Orders", "to": "Gone", "n": 1}]}}
+assert ok(call("report_state", pid))["report"] is None
+tok = ok(call("share_report", pid, rep))["report"]["token"]
+as_user(None)
+got = ok(call("get_report", tok))["report"]
+flat = json.dumps(got)
+assert "leak" not in flat and "ana@" not in flat and "red;" not in flat and "junk" not in flat, "only the report's own fields are kept"
+assert got["structure"]["sheets"][1]["kind"] == "grid" and got["structure"]["sheets"][1]["ncols"] == 0 and len(got["structure"]["links"]) == 1
+as_user(bob)
+for fn, args in [("report_state", (pid,)), ("share_report", (pid, rep)), ("stop_report", (pid,))]:
+    bad(call(fn, *args), "only the owner shares: " + fn)
+bad(call("share_report", ex["id"], rep), "examples aren't shared")
+as_user(ana)
+again = ok(call("share_report", pid, rep, True))["report"]
+assert again["token"] == tok and again["names_hidden"], "the address stays the same"
+flat = json.dumps(call("get_report", tok)["report"])
+for word in ("Orders", "Secret", "Bob", "Juniper", "CUBEVALUE"):
+    assert word not in flat, "names left out: " + word
+for junk in (None, {}, {"level": "yes"}, {"level": "yes", "structure": {"sheets": []}}, {"level": ["yes"], "structure": {}}):
+    bad(call("share_report", pid, junk))
+bad(call("get_report", "nope")), bad(call("get_report", None)), bad(call("get_report", {"a": 1}))
+ok(call("stop_report", pid))
+bad(call("get_report", tok), "stopped links are dead")
+
+# ---------------------------------------------------------------------------------- a newer version of the workbook
+as_user(ana)
+bad(call("replace_workbook", pid, media("quote")), "another workbook doesn't slip in")
+ok(call("save_settings", pid, {"title": "Bakery app", "pin": "4321"}))
+rp = ok(call("replace_workbook", pid, media("bakery", "Juniper v2.xlsm"), "juniper-x1<>"))
+assert rp["project"]["file_name"] == "Juniper v2.xlsm" and rp["settings"]["pin"] == "4321" and rp["settings"]["appId"] == "juniper-x1", rp["settings"]
+assert ok(call("replace_workbook", pid, media("bakery"), "other"))["settings"]["appId"] == "juniper-x1", "the app's identity never changes"
+bad(call("replace_workbook", pid, anvil.BlobMedia("application/octet-stream", b"junk", name="a.xlsx")))
+assert call("get_project", pid)["project"]["file_name"] == "Juniper Bakery orders.xlsm", "a bad file changes nothing"
+as_user(bob)
+bad(call("replace_workbook", pid, media("bakery")))
+as_user(None)
+assert denied("replace_workbook", pid, media("bakery"))
+
+# ---------------------------------------------------------------------------------- one free workbook once payments are on
+anvil.secrets.SECRETS["stripe_secret_key"] = "sk_test_123"
+as_user(bob)
+c1 = ok(call("copy_project", ex["id"]))
+w1 = ok(call("upload_workbook", media("tools")))
+for r in (call("upload_workbook", media("quote")), call("save_draft", media("quote"), {}), call("copy_project", w1["id"])):
+    assert r["ok"] is False and r["locked"] is True, "the second own workbook is part of lifetime access"
+ok(call("copy_project", ex["id"]))
+assert call("replace_workbook", w1["id"], media("quote"))["locked"] is True, "a different workbook isn't a new version"
+ok(call("replace_workbook", w1["id"], media("tools")))
+ok(call("inspect_workbook", media("quote")))
+t2 = ok(call("share_report", w1["id"], rep))["report"]["token"]
+ok(call("delete_project", w1["id"]))
+bad(call("get_report", t2), "the report goes with the project")
+w2 = ok(call("upload_workbook", media("quote")))
+ok(call("note_download", w2["id"]))
+ok(call("delete_project", w2["id"]))
+assert call("upload_workbook", media("quote"))["locked"] is True, "a downloaded app keeps counting"
+as_user(admin)
+ok(call("admin_lifetime_grant", "bob@example.com", "test"))
+as_user(bob)
+w3 = ok(call("upload_workbook", media("quote")))
+anvil.secrets.SECRETS.pop("stripe_secret_key")
+for r in list(T.projects.search(owner=bob)):
+    r.delete()
+as_user(admin)
+
 # ---------------------------------------------------------------------------------- demo data
 ok(call("demo_remove"))
 assert M["DemoData"].state() == "removed" and len(T.projects.search()) == 1, "removing demo data keeps real projects"
@@ -251,7 +322,7 @@ if "legal_server" in M:
 
 # ---------------------------------------------------------------------------------- every callable is covered by a permission check
 # A callable that changes data without require_user / a C.require_* check is a security hole. List the public ones here.
-PUBLIC = {"log_client_error", "session_ping", "get_me", "submit_feedback", "get_projects", "inspect_workbook", "get_project", "note_download", "legal_state", "legal_accept", "lifetime_status", "lifetime_confirm"}
+PUBLIC = {"log_client_error", "session_ping", "get_me", "submit_feedback", "get_projects", "inspect_workbook", "get_project", "note_download", "legal_state", "legal_accept", "lifetime_status", "lifetime_confirm", "get_report"}
 for name, (f, need) in sorted(anvil.server.CALLABLES.items()):
     if name in PUBLIC:
         continue

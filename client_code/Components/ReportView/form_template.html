@@ -1,0 +1,21 @@
+---
+custom_component: true
+toolbox_item:
+  title: Conversion report
+  group: Sheetsmith
+help_text: |
+  Call load(d) with SS.verdictView(blueprint, settings), or the report a shared link returns.
+---
+<div class="rv">
+  <div class="rv-head">
+    <anvil-component type="Label" name="answer" prop:role='["rv-answer"]'></anvil-component>
+    <anvil-component type="Label" name="line" prop:role='["rv-line"]'></anvil-component>
+  </div>
+  <anvil-component type="RepeatingPanel" name="counts" prop:item_template="Sheetsmith.Items.StatTile" prop:role='["st-stats"]'></anvil-component>
+  <anvil-component type="Sheetsmith.Components.SheetFold" name="fold"></anvil-component>
+  <div class="rv-notes">
+    <h2 class="st-h">What to check</h2>
+    <anvil-component type="RepeatingPanel" name="notes_panel" prop:item_template="Sheetsmith.Items.NoteRow" prop:role='["st-notes"]'></anvil-component>
+    <p class="muted" anvil:name="no_notes">Nothing. Every formula, rule and macro in this workbook is supported.</p>
+  </div>
+</div>

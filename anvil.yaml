@@ -241,9 +241,51 @@ db_schema:
         width: 200
       name: example
       type: string
+    - admin_ui:
+        order: 13
+        width: 200
+      name: from_example
+      type: string
     indexes: []
     server: full
     title: Projects
+  reports:
+    client: none
+    columns:
+    - admin_ui:
+        order: 0
+        width: 200
+      name: token
+      type: string
+    - admin_ui:
+        order: 1
+        width: 200
+      name: project
+      target: projects
+      type: link_single
+    - admin_ui:
+        order: 2
+        width: 200
+      name: data
+      type: simpleObject
+    - admin_ui:
+        order: 3
+        width: 200
+      name: created
+      type: datetime
+    - admin_ui:
+        order: 4
+        width: 200
+      name: updated
+      type: datetime
+    - admin_ui:
+        order: 5
+        width: 200
+      name: views
+      type: number
+    indexes: []
+    server: full
+    title: Shared reports
   users:
     client: none
     columns:
@@ -331,6 +373,11 @@ db_schema:
       client_hidden: false
       name: legal_source
       type: string
+    - admin_ui:
+        order: 14
+        width: 200
+      name: workbooks_used
+      type: number
     indexes: []
     server: full
     title: Users
@@ -344,6 +391,7 @@ native_deps:
   head_html: |
     <link rel="stylesheet" href="_/theme/nd.css?v=5bbedab50d">
     <script defer src="_/theme/nd-stage.js?v=001b9dac4b"></script>
+    <script defer src="_/theme/ss-nd.js?v=be9158ece4"></script>
     <script src="_/theme/legal-kit.js?v=9199d03edc"></script>
     <!-- seo:start (APP_MAKER/seo: edit seo/apps/sheetsmith.json and run seo.py, not here) -->
     <link rel="canonical" href="https://sheetsmith.arvioffice.com/">
@@ -402,19 +450,19 @@ native_deps:
     <!-- Prepsto feedback panel: every "Submit feedback" link and button opens it (it is the only feedback channel). No floating button, no cookies, nothing loads until it is opened. Codes: APP_MAKER/prepsto-links.json -->
     <script src="https://prepsto.com/_/theme/widget.js" data-prepsto="atfsscf" data-button="false" data-label="Submit feedback" async></script>
     <link rel="stylesheet" href="_/theme/icons.css?v=294a223341">
-    <link rel="stylesheet" href="_/theme/app.css?v=a9449d7cac">
+    <link rel="stylesheet" href="_/theme/app.css?v=2bc5a01858">
     <script src="_/theme/app-kit.js?v=1577e8160a"></script>
     <script src="_/theme/rt-formula.js?v=0aad4308ed"></script>
     <script src="_/theme/rt-vba.js?v=86402202e4"></script>
-    <script src="_/theme/ss-builder.js?v=1c810658f3"></script>
+    <script src="_/theme/ss-builder.js?v=18b66b2f27"></script>
     <!-- the generated app's files (ss-builder.js fetches them for the download; tools/assets.py keeps the ?v= current) -->
-    <meta name="ss-asset" content="_/theme/rt-app.js?v=4f0260431e">
-    <meta name="ss-asset" content="_/theme/rt-app.css?v=e9c7f008aa">
-    <meta name="ss-asset" content="_/theme/rt-server.py.txt?v=a51d507a63">
-    <meta name="ss-asset" content="_/theme/rt-readme.txt?v=7966de19c0">
+    <meta name="ss-asset" content="_/theme/rt-app.js?v=ba26d1d64e">
+    <meta name="ss-asset" content="_/theme/rt-app.css?v=67b7194ce7">
+    <meta name="ss-asset" content="_/theme/rt-server.py.txt?v=34ffa514d8">
+    <meta name="ss-asset" content="_/theme/rt-readme.txt?v=389c7e2e09">
     <meta name="ss-asset" content="_/theme/rt-start.bat.txt?v=11fe43baa1">
     <meta name="ss-asset" content="_/theme/rt-start.sh.txt?v=0368e781c3">
-    <meta name="ss-asset" content="_/theme/rt-for-it.txt?v=e931d75a17">
+    <meta name="ss-asset" content="_/theme/rt-for-it.txt?v=ef0671298b">
 package_name: Sheetsmith
 runtime_options:
   client_version: '3'

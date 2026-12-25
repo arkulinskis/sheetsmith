@@ -102,7 +102,7 @@
     st = st || {};
     var title = st.title || bp.app.title;
     return {
-      title: title, subtitle: st.subtitle || '', color: st.color || bp.app.color, appId: SS.slug(title) + '-' + Math.abs(hashStr(JSON.stringify(bp.file || {}) + title)).toString(36),
+      title: title, subtitle: st.subtitle || '', color: st.color || bp.app.color, appId: st.appId || SS.slug(title) + '-' + Math.abs(hashStr(JSON.stringify(bp.file || {}) + title)).toString(36),
       screens: SS.screens(bp, st), actions: SS.actions(bp, st).filter(function (a) { return !a.hidden; }),
       events: st.events !== false, macros: st.macros !== false, readOnly: !!st.readOnly
     };
@@ -328,6 +328,52 @@
       return { id: sc.id, label: sc.label, icon: sc.icon, hidden: !!sc.hidden, line: SS.kindLabel(sc) + ' · ' + extra };
     });
     return { stats: stats, screens: screens, notes: notes.slice(0, 12) };
+  };
+
+  /* The workbook's shape: each sheet, what it becomes, and which sheets feed which (formulas and dropdown lists).
+     Names and counts only, never cell values: the 3D scene and the shareable report are drawn from this. */
+  SS.structure = function (bp, st) {
+    var scs = SS.screens(bp, st), acts = SS.actions(bp, st), links = {}, names = {};
+    var tableSheet = {}; (bp.tables || []).forEach(function (t) { tableSheet[t.name.toLowerCase()] = t.sheet; });
+    bp.sheets.forEach(function (s) { names[s.name.toLowerCase()] = s.name; });
+    var defined = {}; (bp.names || []).forEach(function (n) { defined[n.name.toLowerCase()] = String(n.ref || ''); });
+    var feeds = function (f, to, deep) {
+      f = String(f || '').replace(/"(?:[^"]|"")*"/g, '');
+      var from = {}, m, re = /(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{N}_.]*))!/gu;
+      while ((m = re.exec(f))) { var a = names[(m[1] ? m[1].replace(/''/g, "'") : m[2]).toLowerCase()]; if (a) from[a] = 1; }
+      re = /([\p{L}_][\p{L}\p{N}_.]*)/gu;
+      while ((m = re.exec(f))) { var w = m[1].toLowerCase(); if (tableSheet[w] && /^\s*(\[|$|[,)])/.test(f.slice(re.lastIndex))) from[tableSheet[w]] = 1; else if (defined[w] && !deep) feeds(defined[w], to, true); }
+      Object.keys(from).forEach(function (a) { if (a !== to) { var key = a + '\u0001' + to; links[key] = (links[key] || 0) + 1; } });
+    };
+    var out = bp.sheets.map(function (s) {
+      var tabs = (bp.tables || []).filter(function (t) { return t.sheet === s.name; }), nf = 0;
+      Object.keys(s.cells || {}).forEach(function (a) { if (s.cells[a].f) { nf++; feeds(s.cells[a].f, s.name); } });
+      tabs.forEach(function (t) { t.columns.forEach(function (c) { if (c.calc) { nf++; feeds(c.calc, s.name); } }); });
+      (s.validations || []).forEach(function (v) { [v.formula1, v.f1, v.list].concat(v.formulas || []).forEach(function (f) { if (typeof f === 'string') feeds(f, s.name); }); });
+      var mine = scs.filter(function (x) { return x.sheet === s.name; }), shown = mine.filter(function (x) { return !x.hidden; }), sc = shown[0] || mine[0];
+      var cols = sc && sc.columns ? sc.columns.filter(function (c) { return !c.hidden; }).map(function (c) { return c.label || c.name; })
+        : sc && sc.form ? (sc.form.items || []).filter(function (i) { return i.t === 'field'; }).map(function (i) { return i.label; }) : [];
+      return { name: s.name, screen: sc ? sc.label : '', more: Math.max(0, shown.length - 1), kind: sc ? sc.kind : 'grid', kindLabel: sc ? SS.kindLabel(sc) : '', hidden: !shown.length,
+        cols: cols.slice(0, 12), ncols: cols.length, rows: sc && sc.rows || 0, formulas: nf, rules: (s.validations || []).length,
+        buttons: acts.filter(function (a) { return a.sheet === s.name && !a.hidden; }).map(function (a) { return a.label; }) };
+    });
+    return { title: (st && st.title) || bp.app.title, file: (bp.file && bp.file.name) || '', color: (st && st.color) || bp.app.color, sheets: out,
+      links: Object.keys(links).map(function (k) { var p = k.split('\u0001'); return { from: p[0], to: p[1], n: links[k] }; }).sort(function (a, b) { return b.n - a.n; }) };
+  };
+
+  /* "Will my workbook convert?": a plain answer, what comes across, and what needs a look. Goes into the shareable
+     report (Pages/Report) exactly like this: counts, names of sheets, macros and functions; no cell values. */
+  SS.verdictView = function (bp, st) {
+    var an = SS.analysis(bp), f = an.formulas, v = an.vba, s = bp.stats || {}, str = SS.structure(bp, st), notes = SS.overviewView(bp, st).notes.filter(function (n) { return n.kind !== 'good'; });
+    var macros = v.procs.length, okF = f.total - f.unknownCount - f.broken.length, bad = v.no, part = v.partial;
+    var share = (f.total ? okF / f.total : 1), level = share === 1 && !bad && !part ? 'yes' : share >= .9 && bad <= macros * .25 ? 'mostly' : 'partly';
+    var problems = f.unknownCount + f.broken.length + bad + part;
+    return { level: level, answer: { yes: 'Yes, it converts', mostly: 'Yes, with ' + plural(problems, 'thing') + ' to check', partly: 'Partly: ' + plural(problems, 'thing') + ' need work' }[level],
+      counts: [{ n: bp.sheets.length, of: bp.sheets.length, label: 'sheets', note: plural(str.sheets.filter(function (x) { return !x.hidden; }).length, 'screen') + ' in the app' },
+        { n: okF, of: f.total, label: 'formulas', note: plural(Object.keys(f.functions).length, 'function') + ' used' },
+        { n: v.ok, of: macros, label: 'macros', note: macros ? (part ? part + ' run partly' : bad ? bad + ' can\'t run' : 'run as they are') : 'none in this file' },
+        { n: s.rules || 0, of: s.rules || 0, label: 'input rules', note: plural(s.formats || 0, 'colour rule') }],
+      notes: notes.slice(0, 20).map(function (n) { return { lead: n.lead, text: n.text, kind: n.kind }; }), structure: str, rows: s.rows || 0 };
   };
 
   SS.screensView = function (bp, st) {

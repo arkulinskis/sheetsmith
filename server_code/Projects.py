@@ -14,7 +14,7 @@ from anvil.tables import app_tables
 import anvil.tables as tables
 
 from . import common as C
-from . import Blueprint, DemoData, WorkbookReader
+from . import Blueprint, DemoData, Lifetime, Reports, WorkbookReader
 
 MAX_FILE = WorkbookReader.MAX_FILE
 MAX_PROJECTS = 60
@@ -60,7 +60,7 @@ def _meta(r, me):
     mine = me is not None and r["owner"] == me
     return {"id": r.get_id(), "name": r["name"], "file_name": r["file_name"], "summary": r["summary"] or {},
             "created": C.iso(r["created"]), "updated": C.iso(r["updated"]), "downloads": r["downloads"] or 0,
-            "example": r["example"], "demo": bool(r["is_demo"]), "mine": mine,
+            "example": r["example"], "copy": bool(r["from_example"]), "demo": bool(r["is_demo"]), "mine": mine,
             "can_edit": mine or (C.is_admin(me) and not r["is_demo"])}
 
 
@@ -79,6 +79,21 @@ def _get(project_id, me, need_edit=False):
     if need_edit and r["owner"] != me:
         return None, "Only the owner can change this project."
     return r, None
+
+
+def _own_workbooks(me):
+    """How many of their own workbooks count: the ones here, and deleted ones whose app they downloaded."""
+    return sum(1 for r in app_tables.projects.search(owner=me) if not r["from_example"]) + int(me["workbooks_used"] or 0)
+
+
+def _room(me, example=False):
+    """None when this person may add a project, else the reply that says why not. One own workbook is free (copies of the
+    examples don't count); accounts from before payments, buyers, and everyone while payments are off have no limit."""
+    if len(app_tables.projects.search(owner=me)) >= MAX_PROJECTS:
+        return C.fail("You have %d projects, the most there can be. Delete an old one first." % MAX_PROJECTS)
+    if example or Lifetime.unlocked(me, was_free=True) or _own_workbooks(me) < 1:
+        return None
+    return dict(C.fail("Your free workbook is in use. More workbooks are part of lifetime access."), locked=True)
 
 
 # --------------------------------------------------------------------------------------------- lists
@@ -116,8 +131,9 @@ def upload_workbook(media, name=None):
     me = C.require_user()
     if C.rate_limited("upload", 30, 3600):
         return C.fail("That's a lot of uploads in one hour. Please try again a bit later.")
-    if len(app_tables.projects.search(owner=me)) >= MAX_PROJECTS:
-        return C.fail("You have %d projects, the most there can be. Delete an old one first." % MAX_PROJECTS)
+    problem = _room(me)
+    if problem:
+        return problem
     fname, data, problem = _file_of(media)
     if problem:
         return C.fail(problem)
@@ -164,6 +180,10 @@ def _clean_settings(settings):
         except (TypeError, ValueError):
             p = 8080
         clean["port"] = p if 1024 <= p <= 65535 else 8080
+    if "appId" in clean:
+        clean["appId"] = re.sub(r"[^\w-]", "", str(clean["appId"] or ""))[:80]
+        if not clean["appId"]:
+            clean.pop("appId")
     if "title" in clean:
         clean["title"] = C.text(clean["title"], 80)
     if "color" in clean and not re.match(r"^#[0-9A-Fa-f]{6}$", str(clean["color"] or "")):
@@ -211,6 +231,9 @@ def delete_project(project_id):
         return C.fail("Examples can't be deleted.")
     if r["owner"] != me and not C.is_admin(me):
         return C.fail("You can only delete your own projects.")
+    if r["owner"] == me and r["downloads"] and not r["from_example"]:
+        me["workbooks_used"] = int(me["workbooks_used"] or 0) + 1  # its app lives on, so it keeps counting as the free workbook
+    Reports.remove_for(r)
     r.delete()
     return C.ok()
 
@@ -222,17 +245,20 @@ def copy_project(project_id):
     r, problem = _get(project_id, me)
     if problem:
         return C.fail(problem)
-    if len(app_tables.projects.search(owner=me)) >= MAX_PROJECTS:
-        return C.fail("You have %d projects, the most there can be. Delete an old one first." % MAX_PROJECTS)
+    problem = _room(me, example=bool(r["is_demo"]))
+    if problem:
+        return problem
     if C.rate_limited("copy", 30, 3600):
         return C.fail("That's a lot of copies in one hour. Please try again later.")
     now = C.now()
     name = r["name"] if r["is_demo"] else (r["name"] + " (copy)")[:80]
     settings = dict(r["settings"] or {})
+    settings.pop("appId", None)  # a copy is another app: it must not share the first one's saved data in a browser
     if settings.get("title"):
         settings["title"] = name
     c = app_tables.projects.add_row(owner=me, name=name, file_name=r["file_name"], file=r["file"], blueprint=r["blueprint"], summary=r["summary"],
-                                    settings=settings, created=now, updated=now, downloads=0, is_demo=False, example=None)
+                                    settings=settings, created=now, updated=now, downloads=0, is_demo=False, example=None,
+                                    from_example=r["example"] if r["is_demo"] else r["from_example"])
     return C.ok(id=c.get_id(), project=_meta(c, me))
 
 
@@ -269,6 +295,40 @@ def reread_project(project_id):
     return C.ok(blueprint=bp, project=_meta(r, me))
 
 
+def _same_book(old, new):
+    """Is this a newer version of the same workbook? At least half of the old sheets are still there, by name."""
+    a, b = (set(s["name"].casefold() for s in bp["sheets"]) for bp in (old, new))
+    return len(a & b) * 2 >= len(a)
+
+
+@anvil.server.callable(require_user=True)
+def replace_workbook(project_id, media, app_id=None):
+    """A newer version of the workbook in the same project: names, columns, colour and PIN choices stay."""
+    me = C.require_user()
+    r, problem = _get(project_id, me, need_edit=True)
+    if problem:
+        return C.fail(problem)
+    if C.rate_limited("upload", 30, 3600):
+        return C.fail("That's a lot of uploads in one hour. Please try again a bit later.")
+    fname, data, problem = _file_of(media)
+    if problem:
+        return C.fail(problem)
+    bp, problem = read_file(data, fname)
+    if problem:
+        return C.fail(problem)
+    if not _same_book(unpack(r["blueprint"]), bp):
+        if not Lifetime.unlocked(me, was_free=True):
+            return dict(C.fail("This looks like a different workbook. More workbooks are part of lifetime access."), locked=True)
+        return C.fail("This looks like a different workbook: most of its sheets have other names. Add it as a new project instead.")
+    settings = dict(r["settings"] or {})
+    if isinstance(app_id, str) and app_id and not settings.get("appId"):
+        settings["appId"] = re.sub(r"[^\w-]", "", app_id)[:80]  # the app keeps its identity, so data saved in a browser stays with it
+    settings.setdefault("title", r["name"])
+    r.update(file=anvil.BlobMedia(media.content_type or "application/octet-stream", data, name=fname), file_name=fname, blueprint=pack(bp),
+             summary=Blueprint.summary(bp), settings=settings, updated=C.now())
+    return C.ok(blueprint=bp, project=_meta(r, me), settings=settings)
+
+
 @anvil.server.callable
 def note_download(project_id):
     """Count downloads (shown in lists and in Admin)."""
@@ -303,5 +363,6 @@ def admin_delete_project(project_id):
     C.require_admin()
     r = C.row_by_id(app_tables.projects, project_id)
     if r is not None:
+        Reports.remove_for(r)
         r.delete()
     return C.ok()

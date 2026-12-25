@@ -5,7 +5,7 @@ from ... import state
 
 
 class MoreMenu(MoreMenuTemplate):
-    """The studio's More menu (own projects). Closes with "rename", "reread", "reset" or "delete"; the page does it."""
+    """The studio's More menu (own projects). Closes with "rename", "replace", "reread", "reset" or "delete"; the page does it."""
 
     def __init__(self, title="", **properties):
         super().__init__(**properties)
@@ -18,6 +18,10 @@ class MoreMenu(MoreMenuTemplate):
     @handle("rename_button", "click")
     def rename_button_click(self, **event_args):
         self._pick("rename")
+
+    @handle("replace_button", "click")
+    def replace_button_click(self, **event_args):
+        self._pick("replace")
 
     @handle("reread_button", "click")
     def reread_button_click(self, **event_args):

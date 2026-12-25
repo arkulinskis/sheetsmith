@@ -6,18 +6,22 @@
     PRICE      the one-time price in US dollars
     CAPS       fair-use limits for lifetime buyers per month, e.g. {"scans": 20} (check with Lifetime.within_cap)
     FREE_CAPS  the same limits for free users, e.g. {"scans": 3}
-Written by tools/lifetime_rollout.py from APP_MAKER/money/lifetime/plan.json; edit freely afterwards.
+
+$199 (2026-12-25): SpreadsheetConverter, the closest tool, lists $254 (standard) and $494 (professional) once per
+developer; Glide's business plan is about $199 to $249 every month. The free workbook is complete on purpose, with
+everything that protects data. The limit is checked on the server (Projects._room).
 """
 APP_NAME = "Sheetsmith"
 FREE = [
-    "One workbook converted",
-    "With a watermark",
+    "One workbook, complete: macros, network version, offline page",
+    "Try and preview as many workbooks as you like",
+    "Backups, change history and conflict protection, always",
 ]
 PAID = [
-    "Unlimited workbooks",
-    "The macro engine",
-    "The offline LAN server",
+    "Every workbook you have, no limit (up to 60 at a time)",
+    "The macro engine and the network version for each of them",
+    "One payment. No seats, no monthly bill",
 ]
-PRICE = 34
+PRICE = 199
 CAPS = {}
 FREE_CAPS = {}

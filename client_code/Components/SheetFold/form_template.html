@@ -1,0 +1,23 @@
+---
+custom_component: true
+toolbox_item:
+  title: Workbook that folds into an app
+  group: Sheetsmith
+help_text: |
+  Call load(structure) with SS.structure(blueprint, settings). Each sheet of paper is one sheet of the workbook;
+  "Fold it into the app" slides them into the app's menu. The chips under it pick a sheet and say what it becomes.
+---
+<div class="sf">
+  <div class="nd-stage sf-stage" anvil:dom-node="stage" aria-hidden="true">
+    <div class="nd-still sf-still"><svg viewBox="0 0 520 240" role="presentation"><g fill="var(--c-surface)" stroke="var(--c-line)" stroke-width="2"><path d="M30 30h120v84H30zM60 78h120v84H60zM90 126h120v84H90z"/><path d="M90 146h120M130 126v84M170 126v84M90 167h120M90 188h120"/><rect x="310" y="40" width="180" height="160" rx="14"/></g><path d="M226 120h62m-14-13 14 13-14 13" fill="none" stroke="var(--c-accent)" stroke-width="5" stroke-linecap="round"/><g fill="var(--c-brand)"><rect x="324" y="58" width="48" height="24" rx="6"/><rect x="324" y="90" width="48" height="24" rx="6" opacity=".45"/><rect x="324" y="122" width="48" height="24" rx="6" opacity=".45"/></g></svg></div>
+  </div>
+  <div class="sf-bar">
+    <anvil-component type="Button" name="fold_button" prop:text="Fold it into the app" prop:role='["btn", "btn-primary", "ic-layers"]'></anvil-component>
+    <div class="sf-chips" role="group" aria-label="Sheets"><anvil-component type="RepeatingPanel" name="chips" prop:item_template="Sheetsmith.Items.SheetChip" prop:role='["contents"]'></anvil-component></div>
+  </div>
+  <div class="sf-words">
+    <anvil-component type="Label" name="name_line" prop:role='["sf-name"]'></anvil-component>
+    <anvil-component type="Label" name="says" prop:role='["sf-says"]'></anvil-component>
+    <anvil-component type="Label" name="more" prop:role='["fine-print"]' prop:visible="false"></anvil-component>
+  </div>
+</div>

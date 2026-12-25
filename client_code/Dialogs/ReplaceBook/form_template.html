@@ -1,0 +1,9 @@
+<div class="ui dlg-replace">
+  <h2 class="dlg-h">Use a newer version of the workbook</h2>
+  <div class="ui-stack">
+    <p class="muted">You changed the workbook in Excel, for example a new column or a better macro. Drop the new file here: your screen names, colour, buttons and PIN stay.</p>
+    <anvil-component type="Sheetsmith.Components.DropZone" name="drop" prop:title="Drop the new version" prop:sub=".xlsx or .xlsm, up to 12 MB."></anvil-component>
+    <p class="ui-hint">An app that is already running keeps its data. Download the app again, put the new index.html and server.py over the old ones and start it: it makes a safety copy first, then fits the new columns around your rows.</p>
+    <div class="ui-row end"><anvil-component type="Button" name="cancel_button" prop:text="Cancel" prop:role='["btn", "btn-ghost"]'></anvil-component></div>
+  </div>
+</div>

@@ -4,7 +4,7 @@ from anvil import *
 from anvil.js import window
 
 from ._anvil_designer import GetAppTemplate
-from ... import ss, state, studio
+from ... import lifetime, router, ss, state, studio
 
 STEPS = {
     "win": ["Unzip it", "Right-click the zip > Extract All. Put the folder on the computer that will share the app.",
@@ -40,6 +40,8 @@ class GetApp(GetAppTemplate):
         self.dom_nodes["color_pick"].addEventListener("change", self._picked)
         self._os = state.store_get("os", None) or _default_os()
         self._fill()
+        if lifetime.gate_on() and not lifetime.unlocked(was_free=True):
+            self.price_hint.text = "Your first workbook is free, complete with macros, the network version and backups. Every other workbook: $%s once. The app runs offline on your network." % lifetime.status()["price"]
         if st.read_only:
             for c in (self.title_box, self.subtitle_box, self.macros_box, self.events_box, self.readonly_box, self.pin_box, self.port_box):
                 c.enabled = False
@@ -170,6 +172,12 @@ class GetApp(GetAppTemplate):
     # ---- the download
     def _download(self, html_only, button):
         st = studio.cur()
+        if st.mode == "draft" and lifetime.gate_on() and not lifetime.unlocked(was_free=True):
+            self._keep_first()  # one free workbook each: a try-out becomes a project before it is downloaded
+            return
+        if st.mode == "own" and not st.settings.get("appId"):
+            st.settings["appId"] = st.app_id()  # from now on renaming the app doesn't part it from data saved in a browser
+            st.changed(True)
         button.enabled = False
         try:
             name = ss.SS.download(st.bp, st.js_settings(), html_only)
@@ -182,6 +190,18 @@ class GetApp(GetAppTemplate):
                     "Downloaded %s. Unzip it and double-click the start file." % name, "ok")
         if st.project.get("id"):
             state.call_quiet("note_download", st.project["id"])
+
+    def _keep_first(self):
+        if not state.me():
+            router.remember_after("#project/draft/get")
+            state.toast("Your first workbook is free. Make a free account to download it.")
+            router.go("auth", "signup")
+            return
+        r = ss.save_draft(studio.cur().settings)
+        if r:
+            ss.set_draft(None)
+            state.toast("Saved as your free workbook. Press Download again.", "ok")
+            router.go("project", r["id"], "get")
 
     @handle("download_button", "click")
     def download_button_click(self, **event_args):

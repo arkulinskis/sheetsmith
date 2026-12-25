@@ -9,6 +9,10 @@
         <a class="ui-btn ghost" href="#guide"><i class="ic ic-info"></i>What converts?</a>
       </div>
       <anvil-component type="Sheetsmith.Components.DropZone" name="drop" prop:title="Drop a workbook here" prop:sub=".xlsx or .xlsm, with its tables, rules and VBA macros. Up to 12 MB."></anvil-component>
+      <div class="hm-offer" anvil:name="offer_part">
+        <anvil-component type="Label" name="offer_text"></anvil-component>
+        <anvil-component type="Button" name="offer_button" prop:text="See lifetime access" prop:role='["btn", "ic-star"]'></anvil-component>
+      </div>
       <div class="hm-section" anvil:name="mine_part">
         <anvil-component type="RepeatingPanel" name="mine_panel" prop:item_template="Sheetsmith.Items.ProjectCard" prop:role='["ss-pcards"]'></anvil-component>
       </div>

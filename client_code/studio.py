@@ -46,6 +46,10 @@ class Studio:
     def color(self):
         return self.settings.get("color") or str(self.bp.app.color)
 
+    def app_id(self):
+        """The app's identity: names its saved data in a browser, so it must not change with the title or the file."""
+        return str(ss.SS.merge(self.bp, self.js_settings()).appId)
+
     def js_settings(self):
         return ss.js(self.settings)
 
