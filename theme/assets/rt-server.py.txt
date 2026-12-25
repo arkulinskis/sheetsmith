@@ -9,6 +9,7 @@ Needs Python 3.8 or newer and nothing else. Everything stays on this computer:
     index.html          the app itself (made by Sheetsmith; also works on its own, saving in one browser)
     data/app.db         the data everyone shares (SQLite)
     data/backups/       a copy of the data every day (the last 30 are kept); put one back from the app's Backups page
+    second-copy.txt     optional: one line with a folder on another disk; every copy goes there too
 Anyone who can reach this computer on the network can open the app, so use it on networks you trust
 (home, office, workshop) and set a PIN if you want to keep it to your team.
 """
@@ -329,12 +330,94 @@ def fit_columns(tb, old, new):
 BACKUP_NAME = re.compile(r"^state-(\d{4}-\d{2}-\d{2})(?:-(\d{6}))?(?:-(before-reset|before-restore|before-update|kept))?\.json$")
 
 
+def prune(folder):
+    """Keep the last 30 days and the last 30 safety copies."""
+    found = sorted(n for n in os.listdir(folder) if BACKUP_NAME.match(n))
+    for group in ([n for n in found if not BACKUP_NAME.match(n).group(3)], [n for n in found if BACKUP_NAME.match(n).group(3)]):
+        for old in group[:-30]:
+            try:
+                os.remove(os.path.join(folder, old))
+            except OSError:
+                pass
+
+
+def copy_missing(src, dst):
+    """Copies in src that dst doesn't have yet. One that is there is never written over; each appears complete or not at all."""
+    have = set(os.listdir(dst))
+    for name in sorted(os.listdir(src)):
+        if not BACKUP_NAME.match(name) or name in have:
+            continue
+        with open(os.path.join(src, name), "rb") as f:
+            data = f.read()
+        part = os.path.join(dst, name + ".part")
+        with open(part, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(part, os.path.join(dst, name))
+
+
+class SecondPlace(object):
+    """Every copy also goes to a folder on another disk (--second-copy, or a line in second-copy.txt), so a broken disk
+    doesn't take the copies with it. Its own thread does the work: a slow or missing drive never holds up the app."""
+
+    def __init__(self, root, title, first):
+        name = re.sub(r"[^\w -]+", " ", title).strip()[:60] or "app"
+        self.folder, self.first = os.path.join(os.path.abspath(root), "Sheetsmith copies - " + name), first
+        self.root, self.ok, self.at, self.wake = root, None, "", threading.Event()
+
+    def recover(self):
+        """A new start without data (the old disk broke): bring the copies back, so the Backups page can restore one."""
+        if os.path.isdir(self.folder):
+            copy_missing(self.folder, self.first)
+            print("  Found older copies in %s. Open Backups in the app to put one back." % self.folder)
+
+    def sync(self):
+        try:
+            if not os.path.isdir(self.root):  # an unplugged drive: don't create its folder on this disk
+                raise OSError("there is no folder %s" % self.root)
+            os.makedirs(self.folder, exist_ok=True)
+            copy_missing(self.first, self.folder)
+            prune(self.folder)
+            self.ok, self.at = True, dt.datetime.now().isoformat(timespec="seconds")
+        except OSError as e:
+            if self.ok is not False:
+                print("  The second copy couldn't be written: %s. Trying again every 10 minutes." % e)
+            self.ok = False
+
+    def run(self):
+        while True:
+            self.wake.clear()
+            self.sync()
+            self.wake.wait(600)
+
+    def start(self):
+        threading.Thread(target=self.run, daemon=True).start()
+
+
+def second_place(arg):
+    """The folder for second copies: the option, else the first line of second-copy.txt that isn't a # note."""
+    if arg:
+        return arg
+    try:
+        with open(os.path.join(HERE, "second-copy.txt"), encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.strip().strip('"')
+                if line and not line.startswith("#"):
+                    return line
+    except (OSError, UnicodeDecodeError) as e:
+        if os.path.exists(os.path.join(HERE, "second-copy.txt")):
+            print("  second-copy.txt can't be read (%s), so there is no second copy." % e)
+    return ""
+
+
 class Store(object):
     """Everything people share. One change = one SQLite transaction, so a power cut leaves the old or the new data,
     never half of it. self.saved is the text that is safely in the database: a failed change goes back to it."""
 
-    def __init__(self, seed, reset=False, bp=None):
+    def __init__(self, seed, reset=False, bp=None, second=None):
         self.bp = bp or {}
+        self.second = second
         self.folder = os.path.join(DATA_DIR, "backups")
         os.makedirs(self.folder, exist_ok=True)
         self.backup_problem = ""
@@ -360,6 +443,11 @@ class Store(object):
         new_build = (CONFIG.get("built") or "") != (self.kv("built") or "")
         if row is None:
             self.state, self.rev = json.loads(json.dumps(seed)), 1
+            if second:
+                try:
+                    second.recover()
+                except OSError as e:
+                    print("  The second copies couldn't be read: %s" % e)
         else:
             self.saved = row[0]
             self.state, self.rev = json.loads(row[0]), int(self.kv("rev") or 1)
@@ -426,13 +514,9 @@ class Store(object):
             f.flush()
             os.fsync(f.fileno())
         os.replace(path + ".part", path)
-        found = sorted(n for n in os.listdir(self.folder) if BACKUP_NAME.match(n))
-        for group in ([n for n in found if not BACKUP_NAME.match(n).group(3)], [n for n in found if BACKUP_NAME.match(n).group(3)]):
-            for old in group[:-30]:  # the last 30 days, and the last 30 safety copies
-                try:
-                    os.remove(os.path.join(self.folder, old))
-                except OSError:
-                    pass
+        prune(self.folder)
+        if self.second:
+            self.second.wake.set()
         return name
 
     def must_backup(self, tag):
@@ -1009,7 +1093,8 @@ class Handler(BaseHTTPRequestHandler):
                     out["state"] = st.state
                 return self.send(200, out)
             if path == "/api/backups":
-                return self.send(200, {"items": st.copies(), "deleted": st.deleted(), "problem": st.backup_problem})
+                return self.send(200, {"items": st.copies(), "deleted": st.deleted(), "problem": st.backup_problem,
+                                       "second": {"ok": st.second.ok, "at": st.second.at} if st.second else None})
             if path == "/api/backups/compare":
                 try:
                     return self.send(200, st.compare(q.get("id")))
@@ -1119,6 +1204,7 @@ def main():
     ap.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = every network on this computer; 127.0.0.1 = this computer only")
     ap.add_argument("--pin", default=None, help="ask for this PIN before opening the app")
     ap.add_argument("--reset", action="store_true", help="throw away the data and start again from the workbook's data")
+    ap.add_argument("--second-copy", default="", metavar="FOLDER", help="also keep every backup in this folder, best on another disk")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
     App.html, App.data = read_app()
@@ -1127,12 +1213,16 @@ def main():
     title = App.data.get("app", {}).get("title") or CONFIG.get("title") or "Sheetsmith app"
     if args.reset:
         print("Starting over with the workbook's data (a backup of the old data is in data/backups).")
+    root = second_place(args.second_copy)
+    second = SecondPlace(root, title, os.path.join(DATA_DIR, "backups")) if root else None
     try:
-        App.store = Store(App.data["seed"], reset=args.reset, bp=App.data["bp"])
+        App.store = Store(App.data["seed"], reset=args.reset, bp=App.data["bp"], second=second)
     except Busy as e:
         sys.exit(str(e))
     except sqlite3.DatabaseError as e:
         sys.exit("data/app.db can't be opened (%s). Your daily copies are in data/backups: rename app.db, start again, then put a copy back from the Backups page." % e)
+    if second:
+        second.start()
     srv = None
     ThreadingHTTPServer.allow_reuse_address = False
     ThreadingHTTPServer.daemon_threads = True

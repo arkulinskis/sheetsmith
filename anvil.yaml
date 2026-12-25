@@ -456,13 +456,13 @@ native_deps:
     <script src="_/theme/rt-vba.js?v=86402202e4"></script>
     <script src="_/theme/ss-builder.js?v=4612190801"></script>
     <!-- the generated app's files (ss-builder.js fetches them for the download; tools/assets.py keeps the ?v= current) -->
-    <meta name="ss-asset" content="_/theme/rt-app.js?v=ba26d1d64e">
-    <meta name="ss-asset" content="_/theme/rt-app.css?v=67b7194ce7">
-    <meta name="ss-asset" content="_/theme/rt-server.py.txt?v=34ffa514d8">
-    <meta name="ss-asset" content="_/theme/rt-readme.txt?v=389c7e2e09">
+    <meta name="ss-asset" content="_/theme/rt-app.js?v=54efffe629">
+    <meta name="ss-asset" content="_/theme/rt-app.css?v=750ffd2f10">
+    <meta name="ss-asset" content="_/theme/rt-server.py.txt?v=4e36a0d4b4">
+    <meta name="ss-asset" content="_/theme/rt-readme.txt?v=22771dd148">
     <meta name="ss-asset" content="_/theme/rt-start.bat.txt?v=11fe43baa1">
     <meta name="ss-asset" content="_/theme/rt-start.sh.txt?v=0368e781c3">
-    <meta name="ss-asset" content="_/theme/rt-for-it.txt?v=ef0671298b">
+    <meta name="ss-asset" content="_/theme/rt-for-it.txt?v=ab44fdc694">
 package_name: Sheetsmith
 runtime_options:
   client_version: '3'

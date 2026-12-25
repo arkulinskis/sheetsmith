@@ -7,7 +7,7 @@ internet and nothing needs installing except Python. Below is everything it does
 WHAT IT IS
   index.html   One web page: the app (HTML, CSS, JavaScript, the data inline). No external scripts, fonts or
                trackers: it loads nothing from the internet.
-  server.py    One Python file, standard library only (Python 3.8+, no pip packages). Read it: about 1200 lines.
+  server.py    One Python file, standard library only (Python 3.8+, no pip packages). Read it: about 1300 lines.
                It serves index.html and keeps the shared data in SQLite.
 
 NETWORK
@@ -23,11 +23,13 @@ DATA
   data/app.db            the shared data (SQLite, WAL mode), next to server.py
   data/backups/          a JSON copy at the start of every day, and before a restore, an update or a reset; the last
                          30 of each are kept. People can put one back from the app (Backups); it is logged by name
+  Second copy            optional and off by default: --second-copy FOLDER, or a line in second-copy.txt, writes every
+                         backup to that folder too (the only place outside this folder it can write to)
   Simultaneous edits     each save carries the value the person started from; the server refuses it if that value has
                          changed since, and the person chooses. One server per folder (a second start stops itself)
   Activity log           who changed what (the name people type in, before and after values), in data/app.db;
                          downloadable as CSV from the app
-  Remove it completely:  stop it (Ctrl+C) and delete the folder. It writes nothing anywhere else: no registry,
+  Remove it completely:  stop it (Ctrl+C) and delete the folder. Unless you set a second copy folder it writes nothing anywhere else: no registry,
                          no services, no scheduled tasks.
 
 MACROS (VBA)

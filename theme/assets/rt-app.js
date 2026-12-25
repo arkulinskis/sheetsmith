@@ -1217,7 +1217,7 @@
     if (view.querySelector('[data-copies]') && view.ssReload) { view.ssReload(); return; }
     view.innerHTML = '<div class="head"><div class="grow"><h1>' + icon('copies') + 'Backups</h1><p>The app keeps a copy of everything at the start of each day it is used. Look inside one, then put back all of it or just one table.</p></div>' +
       (APP.readOnly ? '' : '<div class="actions"><button class="btn" data-makecopy>' + icon('plus') + 'Make a copy now</button></div>') + '</div><div data-problem></div>' +
-      '<div class="two"><section><h2>Copies</h2><div data-copies><p class="muted">Loading…</p></div></section><section><h2>Deleted rows</h2><div data-deleted></div></section></div>';
+      '<div class="two"><section><h2>Copies</h2><div data-copies><p class="muted">Loading…</p></div><div data-second></div></section><section><h2>Deleted rows</h2><div data-deleted></div></section></div>';
     var load = view.ssReload = function () {
       store.api('api/backups').then(function (d) {
         if (!view.isConnected || current !== 'backups') return;
@@ -1225,6 +1225,9 @@
         view.querySelector('[data-copies]').innerHTML = d.items.map(function (x) {
           return '<div class="line"><div><b>' + esc(dayName(x.day)) + (x.at ? ', ' + esc(new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : '') + '</b><span>' + esc(KINDS[x.kind] || '') + '</span></div><button class="btn sm" data-look="' + esc(x.id) + '">Look inside</button></div>';
         }).join('') || '<p class="muted">No copies yet. The first one is made today.</p>';
+        view.querySelector('[data-second]').innerHTML = !d.second ? '<details class="small second"><summary>All copies are on one computer. Keep a second one?</summary><p>If that computer\'s disk breaks, the copies go with it. On the computer that runs the app, make a text file called <b>second-copy.txt</b> next to server.py, with one line in it: a folder on another disk, a USB drive or a network folder, for example <b>E:\\Backups</b>. Then start the app again.</p></details>'
+          : d.second.ok === false ? '<p class="note bad">' + icon('warn') + 'The second place for copies can\'t be reached. The copies on this list are fine. Check that its drive is connected; the app tries again every 10 minutes.</p>'
+          : '<p class="small muted">' + (d.second.ok ? 'Every copy is also kept in a second place, last checked ' + esc(logWhen(d.second.at)) + '.' : 'Checking the second place for copies…') + '</p>';
         view.querySelector('[data-deleted]').innerHTML = d.deleted.map(function (x) {
           return '<div class="line"><div><b>' + esc(x.row || 'An empty row') + '</b><span>' + esc(x.tb + ' · ' + (x.who || 'Someone') + ', ' + logWhen(x.at)) + '</span></div>' + (APP.readOnly ? '' : '<button class="btn sm" data-undelete="' + x.id + '">' + icon('back') + 'Bring back</button>') + '</div>';
         }).join('') || '<p class="muted">Nothing has been deleted. When a row is, it waits here.</p>';

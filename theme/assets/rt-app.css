@@ -280,3 +280,4 @@ button.pill:hover { color: var(--ink); }
 /* design-ok: reduced-motion-kill (the downloaded app's own CSS, inlined into index.html; the studio's rules are in app.css) */
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 @media print { .side, .top, .tabs, .toolbar, .actions, .banner { display: none !important; } .app { display: block; } .tablewrap, .sheetwrap { max-height: none; overflow: visible; } }
+.second { margin-top: 16px; color: var(--muted); } .second summary { cursor: pointer; min-height: 32px; } .second p { margin: 6px 0 0; max-width: 60ch; }

@@ -32,6 +32,10 @@ YOUR DATA
   Two people change the same thing: the app shows both versions and asks which one to keep.
   Something went wrong, or a row was deleted: open Backups in the app, look inside a copy, and put back
   all of it or one table. A copy of how things are is made first, so that can be undone as well.
+  A second copy on another disk (worth it: a broken disk takes data and copies with it): make a text file called
+  second-copy.txt next to server.py with one line, a folder on another disk or a network folder, like  E:\Backups
+  Every copy goes there too. After a broken disk: unzip the app on another computer, add the same second-copy.txt,
+  start it, open Backups in the app and put the newest copy back.
   Excel copy any time: in the app, Export > Excel workbook.
   Start over with the workbook's data:   python server.py --reset    (the old data is kept in data/backups)
   Moving to another computer: copy the whole folder, data folder included.
@@ -41,6 +45,7 @@ YOUR DATA
 OPTIONS
   python server.py --port 9000      use another port
   python server.py --pin 4821       ask for a PIN before opening the app{{PIN_NOTE}}
+  python server.py --second-copy E:\Backups    keep every backup in that folder too (instead of second-copy.txt)
   python server.py --no-browser     don't open a browser on this computer when it starts
 
 WITHOUT THE SERVER

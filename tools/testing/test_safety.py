@@ -267,7 +267,9 @@ try:
     t["columns"] = [t["columns"][STATUS]] + [c for i, c in enumerate(t["columns"]) if i != STATUS] + [{"name": "Extra"}]
     (folder / "index.html").write_text(page[:m.start(2)] + json.dumps(d).replace("<", "\\u003c") + page[m.end(2):], encoding="utf-8")
     (folder / "server.py").write_text(re.sub(r'"built":"[^"]*"', '"built":"2030-01-01T00:00:00Z"', src), encoding="utf-8")
-    old_rows = json.loads(sqlite3.connect(folder / "data" / "app.db").execute("SELECT v FROM kv WHERE k='state'").fetchone()[0])["tables"]["Orders"]["rows"]
+    db = sqlite3.connect(folder / "data" / "app.db")
+    old_rows = json.loads(db.execute("SELECT v FROM kv WHERE k='state'").fetchone()[0])["tables"]["Orders"]["rows"]
+    db.close()
     start()
     new_rows = orders()
     get = lambda c, i: (c[i] or {}).get("v") if i < len(c) else None
@@ -275,7 +277,38 @@ try:
     assert any("before-update" in n.name for n in copies.iterdir())
     code, x = http("/api/backups/restore", {"id": kept["id"], "parts": "all", "rev": state()["rev"]}, "Sam")
     assert code == 200 and [get(r["c"], 0) for r in orders(x)] == [get(r["c"], STATUS) for r in orders(good)], "an older copy is fitted to the new columns"
-    print("SAFETY OK (conflicts, double sends, numbering, 60 saves at once, deleted rows, restore + undo, damaged copies, second server, hard stop, moved columns)")
+    stop()
+
+    # 17. a second place for the copies: filled in the background, an unplugged drive harms nothing, a lost data folder comes back
+    usb, note = tmp / "usb", folder / "second-copy.txt"
+    note.write_text("# my stick\n\"%s\"\n" % usb, encoding="utf-8")
+    start()
+    time.sleep(0.6)
+    d = http("/api/backups")[1]
+    assert d["second"]["ok"] is False and not usb.exists() and str(usb) not in json.dumps(d), "a missing drive is reported, not created, and its path stays on the server"
+    assert http("/api/backups/make", {}, "Sam")[0] == 200, "copies still work without it"
+    stop()
+    usb.mkdir()
+    start()
+    made = http("/api/backups/make", {}, "Sam")[1]["id"]
+    time.sleep(1)
+    place = next(usb.iterdir())
+    names = lambda f: {n.name for n in f.iterdir() if n.name.startswith("state-") and not n.name.endswith(".part")}
+    assert names(place) == names(copies) and made in names(place) and http("/api/backups")[1]["second"]["ok"] is True
+    assert (place / made).read_bytes() == (copies / made).read_bytes()
+    want = state()["state"]
+    stop()
+    for _ in range(40):  # the disk broke (Windows lets go of a stopped program's files a moment later)
+        shutil.rmtree(folder / "data", ignore_errors=True)
+        if not (folder / "data").exists():
+            break
+        time.sleep(0.25)
+    assert not (folder / "data").exists()
+    start()
+    assert state()["state"] != want
+    code, x = http("/api/backups/restore", {"id": made, "parts": "all", "rev": state()["rev"]}, "Sam")
+    assert code == 200 and state()["state"] == want, "everything is back from the second place"
+    print("SAFETY OK (conflicts, double sends, numbering, 60 saves at once, deleted rows, restore + undo, damaged copies, second server, hard stop, moved columns, second place)")
 finally:
     if S["p"].poll() is None:
         stop()
