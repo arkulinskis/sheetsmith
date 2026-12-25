@@ -10,13 +10,13 @@
   var MODE = window.SS_MODE || (location.protocol === 'file:' ? 'local' : 'server');
   var KEY = 'ss.' + (APP.appId || 'app');
   var SCREENS = (APP.screens || []).filter(function (s) { return !s.hidden; });
-  var wb, machine, store, current = null, ui = {}, selection = null, people = 0, status = MODE, queueSize = 0;
+  var wb, machine, store, current = null, ui = {}, selection = null, people = 0, here = [], openRec = '', recHook = null, status = MODE, queueSize = 0;
 
   /* ------------------------------------------------------------------------------------ helpers */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function clone(x) { return JSON.parse(JSON.stringify(x)); }
   function store_get(k, d) { try { var v = localStorage.getItem(KEY + '.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
-  function store_set(k, v) { try { localStorage.setItem(KEY + '.' + k, JSON.stringify(v)); } catch (e) {} }
+  function store_set(k, v) { try { localStorage.setItem(KEY + '.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } }
   var ICONS = {
     table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',
     grid: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
@@ -41,6 +41,7 @@
     help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/>', moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
     wifi: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
+    back: '<path d="M4 9h10a6 6 0 0 1 0 12H8"/><path d="M8 4 3.5 9 8 14"/>', copies: '<rect x="4" y="8" width="13" height="13" rx="2"/><path d="M8 4.5h10a2.5 2.5 0 0 1 2.5 2.5v10"/>',
     paste: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>'
   };
   function icon(n, cls) { return '<svg class="ic ' + (cls || '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || ICONS.table) + '</svg>'; }
@@ -129,80 +130,313 @@
   MemoryStore.prototype.send = function () { return Promise.resolve(); };
   MemoryStore.prototype.reset = function () { return Promise.resolve(clone(DATA.seed)); };
 
-  function LocalStore() { this.timer = null; }
+  /* Which columns the data was saved with: a new download of the app can have them in another order. */
+  function columnNames() { var o = {}; (BP.tables || []).forEach(function (t) { o[t.name] = t.columns.map(function (c) { return c.name; }); }); return o; }
+  /* Data saved by an earlier download, fitted to this one: new sheets and tables are added, columns matched by name. */
+  function adoptState(old, oldCols) {
+    var seed = clone(DATA.seed), cols = columnNames();
+    Object.keys(seed.sheets).forEach(function (n) { if (!old.sheets[n]) old.sheets[n] = seed.sheets[n]; });
+    Object.keys(seed.tables).forEach(function (n) {
+      if (!old.tables[n]) { old.tables[n] = seed.tables[n]; return; }
+      var was = oldCols && oldCols[n];
+      if (!was || JSON.stringify(was) === JSON.stringify(cols[n])) return;
+      var at = cols[n].map(function (c) { return was.findIndex(function (w) { return w.toLowerCase() === c.toLowerCase(); }); });
+      old.tables[n].rows.forEach(function (r) { r.c = at.map(function (i) { return i < 0 ? null : r.c[i] || null; }); });
+    });
+    return old;
+  }
+  function LocalStore() { this.timer = null; this.told = false; }
   LocalStore.prototype.load = function () {
     var saved = store_get('state', null);
-    if (saved && saved.built === META.built) return Promise.resolve({ state: saved.state });
+    if (saved && saved.state && saved.state.sheets) return Promise.resolve({ state: saved.built === META.built ? saved.state : adoptState(saved.state, saved.cols) });
     return Promise.resolve({ state: clone(DATA.seed) });
   };
-  LocalStore.prototype.send = function () {
-    clearTimeout(this.timer);
-    this.timer = setTimeout(function () { store_set('state', { built: META.built, state: wb.state }); }, 250);
-    return Promise.resolve();
+  LocalStore.prototype.save = function () {
+    clearTimeout(this.timer); this.timer = null;
+    var ok = store_set('state', { built: META.built, cols: columnNames(), state: wb.state });
+    if (!ok && !this.told) toast('This browser couldn\'t save your change (its storage is full or switched off). Use Export to keep a copy.', 'bad');
+    this.told = !ok;
+    setStatus(ok ? 'local' : 'unsaved');
   };
-  LocalStore.prototype.reset = function () { store_set('state', null); return Promise.resolve(clone(DATA.seed)); };
+  LocalStore.prototype.send = function () {
+    var self = this;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(function () { self.save(); }, 250);
+    return Promise.resolve({});
+  };
+  LocalStore.prototype.start = function () {
+    var self = this;
+    window.addEventListener('pagehide', function () { if (self.timer) self.save(); });
+    window.addEventListener('storage', function (e) {  // the app is open in another tab too: show what was saved there
+      if (e.key !== KEY + '.state' || !e.newValue || self.timer) return;
+      try { remote(JSON.parse(e.newValue).state); } catch (x) { console.warn(x); }
+    });
+  };
+  LocalStore.prototype.reset = function () { clearTimeout(this.timer); this.timer = null; try { localStorage.removeItem(KEY + '.state'); } catch (e) {} return Promise.resolve(clone(DATA.seed)); };
 
-  function ServerStore() { this.rev = 0; this.queue = []; this.sending = false; this.onRemote = null; }
+  /* Changes travel in batches with an id, one after the other. A batch stays on this device (also when the page is
+     closed) until the server has it, and the server takes each id once, so weak Wi-Fi never loses or doubles anything.
+     A batch made on top of a value someone else changed is refused (conflicts) and waits for the person's choice. */
+  function rnd() { return Math.random().toString(36).slice(2, 10); }
+  function ServerStore() {
+    this.rev = 0; this.epoch = ''; this.queue = []; this.parked = []; this.running = null; this.onRemote = null; this.noticeSeen = 0; this.adopted = []; this.told = false;
+    var id = null; try { id = sessionStorage.getItem('ss.tab'); if (!id) { id = rnd() + rnd(); sessionStorage.setItem('ss.tab', id); } } catch (e) {}
+    this.tab = id || rnd() + rnd();
+  }
   ServerStore.prototype.api = function (path, body) {
-    var opts = { headers: { 'Content-Type': 'application/json', 'X-Who': encodeURIComponent(store_get('who', '') || '') }, credentials: 'same-origin' };
+    var opts = { headers: { 'Content-Type': 'application/json', 'X-Who': encodeURIComponent(store_get('who', '') || ''), 'X-Client': this.tab }, credentials: 'same-origin' };
     if (body !== undefined) { opts.method = 'POST'; opts.body = JSON.stringify(body); }
     return fetch(path, opts).then(function (r) {
       if (r.status === 401) { var e = new Error('pin'); e.pin = true; throw e; }
-      if (!r.ok) throw new Error('Server said ' + r.status);
-      return r.json();
+      if (r.ok) return r.json();
+      return r.json().then(null, function () { return {}; }).then(function (d) { var x = new Error(d.error || 'Server said ' + r.status); x.status = r.status; throw x; });
     });
+  };
+  ServerStore.prototype.keep = function () {
+    var all = this.parked.concat(this.queue).map(function (b) { return { id: b.id, ops: b.ops, parked: b.conflicts ? 1 : 0 }; }), k = 'queue.' + this.tab;
+    queueSize = this.queue.length;
+    if (!all.length) { try { localStorage.removeItem(KEY + '.' + k); this.adopted.forEach(function (x) { localStorage.removeItem(x); }); } catch (e) {} this.adopted = []; this.unsafe = false; return; }
+    this.unsafe = !store_set(k, all);
   };
   ServerStore.prototype.load = function () {
     var self = this;
-    return this.api('api/state').then(function (r) { self.rev = r.rev; people = r.clients || 1; return r; });
+    return this.api('api/state').then(function (r) {
+      self.take(r); self.noticeSeen = r.notice ? r.notice.rev : 0;
+      // changes that were still waiting when this page (or another tab) was closed
+      try {
+        for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(KEY + '.queue.') === 0) self.adopted.push(k); }
+        self.adopted.forEach(function (x) { (JSON.parse(localStorage.getItem(x)) || []).forEach(function (b) { if (b && b.id && b.ops && !self.queue.some(function (q) { return q.id === b.id; })) self.queue.push({ id: b.id, ops: b.ops }); }); });
+      } catch (e) { console.warn(e); }
+      self.keep();
+      return r;
+    });
+  };
+  ServerStore.prototype.take = function (r) {
+    this.rev = r.rev; this.epoch = r.epoch || this.epoch;
+    if (r.here) { here = r.here.filter(function (p) { return p.id !== store.tab; }); people = r.here.length; }
+    problem = r.problem || (r.problem === '' ? '' : problem);
   };
   ServerStore.prototype.start = function () {
     var self = this;
-    var tick = function () {
-      var wait = document.hidden ? 12000 : 2500;
-      self.timer = setTimeout(function () { self.poll().then(tick, tick); }, wait);
-    };
+    var tick = function () { self.timer = setTimeout(function () { self.poll().then(tick, tick); }, document.hidden ? 12000 : 2500); };
+    if (this.queue.length) { toast('Sending ' + plural(this.queue.length, 'change') + ' that ' + (this.queue.length === 1 ? 'was' : 'were') + ' still waiting on this device.'); this.flush(); }
     tick();
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { clearTimeout(self.timer); self.poll().then(tick, tick); } });
+    window.addEventListener('beforeunload', function (e) { if (self.unsafe) { e.preventDefault(); e.returnValue = ''; } });  // only when the waiting changes couldn't be kept in this browser
   };
   ServerStore.prototype.poll = function () {
     var self = this;
-    if (this.queue.length && !this.sending) return this.flush();
-    return this.api('api/state?since=' + this.rev).then(function (r) {
+    if (this.queue.length) return this.flush();
+    var s = current === 'activity' ? 'Activity' : current === 'backups' ? 'Backups' : current ? current.label : '';
+    return this.api('api/state?since=' + this.rev + '&epoch=' + encodeURIComponent(this.epoch) + '&s=' + encodeURIComponent(s) + '&r=' + encodeURIComponent(openRec)).then(function (r) {
       setStatus('server');
-      people = r.clients || people;
-      if (r.state && r.rev !== self.rev) { self.rev = r.rev; if (self.onRemote) self.onRemote(r.state); }
-      updateFoot();
-    }, function (e) { if (e.pin) location.reload(); setStatus('off'); });
+      var same = !r.epoch || r.epoch === self.epoch;
+      if (same && r.rev < self.rev) return;  // an answer from before our own last save
+      var news = r.state && (r.rev !== self.rev || !same);
+      self.take(r);
+      if (news && self.onRemote) self.onRemote(r.state);
+      if (r.notice && r.notice.rev > self.noticeSeen) { if (r.notice.who !== (store_get('who', '') || 'Someone')) toast(r.notice.who + ' ' + r.notice.text + '.'); self.noticeSeen = r.notice.rev; }
+      updateFoot(); paintHere(); if (recHook) recHook();
+    }, function (e) { if (e.pin) location.reload(); here = []; setStatus('off'); });
   };
+  /* Resolves to {} when the server has it, {offline: true} when it waits, {conflict: true} when the person has to choose. */
   ServerStore.prototype.send = function (ops) {
-    if (!ops || !ops.length) return Promise.resolve();
-    this.queue.push.apply(this.queue, clone(ops));
-    queueSize = this.queue.length;
-    return this.flush();
+    if (!ops || !ops.length || APP.readOnly) return Promise.resolve({});
+    var self = this, b = { id: this.tab.slice(0, 8) + '-' + Date.now().toString(36) + '-' + rnd(), ops: clone(ops) };
+    this.queue.push(b); this.keep();
+    if (this.unsafe && !this.told) { this.told = true; toast('This browser can\'t keep waiting changes. Leave the page open until it says Live.', 'bad'); }
+    return new Promise(function (resolve) { b.done = resolve; self.flush(); });
   };
   ServerStore.prototype.flush = function () {
     var self = this;
-    if (this.sending || !this.queue.length) return Promise.resolve();
-    this.sending = true;
-    var batch = this.queue.slice();
-    return this.api('api/ops', { base: this.rev, ops: batch }).then(function (r) {
-      self.queue.splice(0, batch.length); queueSize = self.queue.length;
-      self.sending = false;
+    if (this.running) return this.running;
+    if (!this.queue.length) return Promise.resolve();
+    var over = function () { self.running = null; };
+    this.running = this.step();
+    this.running.then(over, over);
+    return this.running;
+  };
+  ServerStore.prototype.step = function () {
+    var self = this, b = this.queue[0];
+    if (!b) return Promise.resolve();
+    return this.api('api/ops', { base: this.rev, batch: b.id, ops: b.ops }).then(function (r) {
+      self.queue.shift();
+      self.rev = r.rev; self.epoch = r.epoch || self.epoch;
       setStatus('server');
-      var prev = self.rev;
-      self.rev = r.rev;
-      if (r.state && r.rev !== prev + 1 && self.onRemote) self.onRemote(r.state);
-      if (self.queue.length) return self.flush();
+      var clash = r.conflicts && r.conflicts.length;
+      if (clash) { b.conflicts = r.conflicts; self.absorb(b); self.parked.push(b); }
+      self.keep();
+      if (r.state && self.onRemote) self.onRemote(r.state);
+      (r.renumbered || []).forEach(function (x) { toast('Number ' + x.from + ' was just taken by someone else, so yours is ' + x.to + '.'); });
+      if (b.done) b.done(clash ? { conflict: true } : {});
+      if (clash) askConflicts();
+      updateFoot();
+      return self.step();
     }, function (e) {
-      self.sending = false;
-      setStatus('off');
-      if (e.pin) location.reload();
+      if (e.pin) { location.reload(); return; }
+      if (e.status === 422 || e.status === 400 || e.status === 403) {  // it can never be saved: say so, and show what the server has
+        self.queue.shift(); self.keep(); toast(e.message, 'bad');
+        if (b.done) b.done({ conflict: true });
+        self.rev = -1;
+        return self.step();
+      }
+      setStatus(e.status === 507 ? 'full' : 'off');
+      if (e.status === 507 && !self.fullTold) { self.fullTold = true; toast(e.message, 'bad'); }
+      self.queue.forEach(function (q) { if (q.done) { q.done({ offline: true }); q.done = null; } });
+      updateFoot();
     });
   };
+  /* Later waiting changes to the same thing join the question, so it is asked once, with the newest answer. */
+  ServerStore.prototype.absorb = function (b) {
+    var gone = b.conflicts[0].kind === 'gone', keys = {};
+    b.conflicts.forEach(function (c) { keys[gone ? c.tb + '|' + c.id : opKey(c)] = 1; });
+    this.queue.forEach(function (q) {
+      q.ops = q.ops.filter(function (op) {
+        if (op.t !== 'rset' && op.t !== 'cell') return true;
+        if (!keys[gone ? op.tb + '|' + op.id : opKey(op)]) return true;
+        var mine = b.ops.filter(function (o) { return opKey(o) === opKey(op); })[0];
+        if (mine) { mine.v = op.v; mine.f = op.f; mine.z = op.z; } else b.ops.push(op);
+        return false;
+      });
+    });
+    this.queue = this.queue.filter(function (q) { if (!q.ops.length && q.done) q.done({ conflict: true }); return q.ops.length; });
+  };
   ServerStore.prototype.reset = function () { return Promise.reject(new Error('Reset the data on the server computer: python server.py --reset')); };
+  var problem = '';
+  function opKey(o) { return o.tb ? o.tb + '|' + o.id + '|' + o.ci : o.s + '!' + o.a; }
+  function plural(n, one) { return n + ' ' + one + (n === 1 ? '' : 's'); }
 
-  function setStatus(s) { if (status !== s) { status = s; updateFoot(); } }
+  /* What is being edited, by row id (rows move when others add and delete), with the value the person saw. */
+  function raw(c) { var o = {}; if (c && c.v != null) o.v = c.v; if (c && c.f) o.f = c.f; return o; }
+  function targetOf(sheet, r, c) {
+    var t = wb.tableAt(sheet, r, c), row = t && wb.rows(t)[r - t._d1];
+    if (row) return { sheet: sheet, r: r, c: c, tb: t.name, id: row.id, ci: c - t._c1, was: raw(row.c[c - t._c1]) };
+    return { sheet: sheet, r: r, c: c, was: raw((wb.state.sheets[sheet] || { cells: {} }).cells[SE.addr(r, c)]) };
+  }
+  function setTarget(tg, v) {
+    var r = tg.r, ops;
+    if (tg.tb) {
+      var t = wb.tableByName(tg.tb), i = wb.rows(t).findIndex(function (x) { return x.id === tg.id; });
+      if (i < 0) { var cell = SE.cellFromInput(v); return [{ t: 'rset', tb: tg.tb, id: tg.id, ci: tg.ci, v: cell.v, f: cell.f || null, was: tg.was }]; }  // deleted meanwhile: the server says by whom
+      r = tg.r = t._d1 + i;
+    }
+    ops = wb.setCell(tg.sheet, r, tg.c, v);
+    ops.forEach(function (op) { if (op.t === 'cell' || op.t === 'rset') op.was = tg.was; });
+    return ops;
+  }
+  /* New data from the server or another tab, without taking away what the person is typing. */
+  function remote(st) {
+    wb.state = st; wb.index();
+    if (store.queue) store.queue.forEach(function (b) { wb.apply(clone(b.ops)); });
+    if (recHook) recHook();
+    if (document.querySelector('.modal-wrap')) { renderNav(); return; }
+    if (root.querySelector('table.sheet td input')) { renderNav(); return; }  // a cell is being typed in: drawn again when it's done
+    var a = document.activeElement;
+    if (a && a.closest && a.closest('[data-sheetform]') && current && current.kind === 'form') { refreshForm(root.querySelector('[data-view]'), current); return; }
+    var q = a && a.matches && a.matches('[data-q]') ? a.selectionStart : null;
+    renderScreen();
+    if (q != null) { var n = root.querySelector('[data-q]'); if (n) { n.focus(); try { n.setSelectionRange(q, q); } catch (x) {} } }
+  }
+
+  /* ------------------------------------------------------------------------------------ two people, one value */
+  function opPlace(op) {
+    if (!op.tb) { var p = SE.parseA1(op.a); return { label: op.s + ' ' + op.a, fmt: wb.fmtAt(op.s, p.r, p.c), type: '' }; }
+    var sc = SCREENS.filter(function (s) { return s.table === op.tb; })[0], t = wb.tableByName(op.tb), c = sc && t ? colSpecs(sc, t)[op.ci] : null;
+    return { label: c ? c.label || c.name : op.tb, fmt: c && fmtFor(c, null), type: c ? c.type : '' };
+  }
+  function opShow(op, cell) { if (cell && cell.f) return '=' + cell.f; var p = opPlace(op), s = show(cell ? cell.v : null, p.fmt, p.type); return s === '' ? '(empty)' : s; }
+  function rowName(tb, id) {
+    var sc = SCREENS.filter(function (s) { return s.table === tb; })[0], t = wb.tableByName(tb); if (!sc || !t) return '';
+    var i = wb.rows(t).findIndex(function (r) { return r.id === id; }), tc = colSpecs(sc, t).filter(function (c) { return c.name === sc.titleCol; })[0];
+    return i >= 0 && tc ? show(wb.value(t.sheet, t._d1 + i, t._c1 + tc.j), fmtFor(tc, null), tc.type) : '';
+  }
+  var asking = false;
+  function askConflicts() {
+    var b = !asking && store.parked && store.parked[0];
+    if (!b) return;
+    asking = true;
+    var finish = function (ops, fire) {
+      store.parked.shift(); store.keep(); asking = false;
+      ops = ops.filter(Boolean);
+      if (ops.length) {
+        wb.apply(clone(ops));
+        store.send(ops).then(function (r) {
+          if (r.conflict || !fire) return;
+          var bySheet = {};
+          ops.forEach(function (op) {
+            var p = op.t === 'cell' ? SE.parseA1(op.a) : null, sh = op.s, t = op.tb && wb.tableByName(op.tb);
+            if (t && op.t === 'rset') { var i = wb.rows(t).findIndex(function (x) { return x.id === op.id; }); if (i >= 0) { p = { r: t._d1 + i, c: t._c1 + op.ci }; sh = t.sheet; } }
+            if (p) (bySheet[sh] = bySheet[sh] || []).push(p);
+          });
+          return Object.keys(bySheet).reduce(function (ch, k) { return ch.then(function () { return fireChange(k, bySheet[k]); }); }, Promise.resolve());
+        }).then(renderScreen);
+        toast('Saved', 'good');
+      }
+      renderScreen(); askConflicts();
+    };
+    var gone = b.conflicts.filter(function (c) { return c.kind === 'gone'; })[0];
+    var when = function (c) { return c.at ? ', ' + logWhen(c.at) : ''; };
+    if (gone) {
+      var mine = b.ops.filter(function (o) { return o.t === 'rset'; });
+      var g = modal('<h2>' + esc((gone.who || 'Someone') + ' deleted this row while you were changing it') + '</h2><p>' + esc(gone.tb) + (gone.row ? ': <b>' + esc(gone.row) + '</b>' : '') + '<span class="muted">' + esc(when(gone)) + '</span></p>' +
+        '<div class="mine-list"><b>What you typed</b>' + mine.map(function (o) { return '<div>' + esc(opPlace(o).label) + ': ' + esc(opShow(o, o)) + '</div>'; }).join('') + '</div>' +
+        (gone.trash ? '' : '<p class="muted">The row can\'t be brought back from here. An older copy in Backups may still have it.</p>') +
+        '<div class="foot"><button class="btn" data-leave>Leave it deleted</button>' + (gone.trash ? '<button class="btn primary" data-back>' + icon('back') + 'Bring it back with my change</button>' : '') + '</div>', { noClose: true });
+      g.el.querySelector('[data-leave]').addEventListener('click', function () { g.close(); finish([]); });
+      var bb = g.el.querySelector('[data-back]');
+      if (bb) bb.addEventListener('click', function () {
+        var put = function () { g.close(); finish(b.ops.map(function (o) { var n = clone(o); delete n.was; return n; }), true); };
+        busy(bb, store.api('api/undelete', { id: gone.trash }).then(function (r) { store.rev = r.rev; remote(r.state); put(); }, function (e) {
+          if (wb.rows(wb.tableByName(gone.tb)).some(function (r) { return r.id === gone.id; })) put(); else toast(e.status ? e.message : 'The server can\'t be reached right now. Try again in a moment.', 'bad');
+        }));
+      });
+      return;
+    }
+    var cs = b.conflicts, picks = {}, others = b.ops.filter(function (o) { return o.t === 'rset' || o.t === 'cell'; }).filter(function (o) { return !cs.some(function (c) { return opKey(c) === opKey(o); }); });
+    var who = cs[0].who || 'Someone', name = cs[0].tb ? rowName(cs[0].tb, cs[0].id) : '';
+    var m = modal('<h2>' + esc(who + ' changed this while you were working on it') + '</h2><p class="muted">Nothing is lost: both versions are here. Choose which one stays' + (name ? ' in <b>' + esc(name) + '</b>' : '') + '.</p>' +
+      cs.map(function (c, k) {
+        var o = b.ops[c.i] || b.ops.filter(function (x) { return opKey(x) === opKey(c); })[0];
+        return '<fieldset class="clash"><legend>' + esc(opPlace(c).label) + '</legend>' +
+          '<label><input type="radio" name="k' + k + '" value="theirs"><span><small>' + esc((c.who || 'Someone') + when(c)) + '</small><b>' + esc(opShow(c, c.now)) + '</b></span></label>' +
+          '<label><input type="radio" name="k' + k + '" value="mine"><span><small>You, just now</small><b>' + esc(opShow(c, o)) + '</b></span></label></fieldset>';
+      }).join('') + (others.length ? '<p class="small muted">Saved with it: ' + esc(others.map(function (o) { return opPlace(o).label + ' ' + opShow(o, o); }).join(', ')) + '</p>' : '') +
+      '<div class="foot">' + (cs.length > 1 ? '<button class="btn left" data-all="theirs">All of ' + esc(who) + '\'s</button><button class="btn" data-all="mine">All of mine</button>' : '') + '<button class="btn primary" data-done disabled>Save this choice</button></div>', { noClose: true, wide: cs.length > 1 });
+    var done = m.el.querySelector('[data-done]');
+    var check = function () { cs.forEach(function (c, k) { var x = m.el.querySelector('[name=k' + k + ']:checked'); picks[k] = x && x.value; }); done.disabled = cs.some(function (c, k) { return !picks[k]; }); };
+    m.el.addEventListener('change', check);
+    m.el.addEventListener('click', function (e) { var a = e.target.closest('[data-all]'); if (a) { m.el.querySelectorAll('[value=' + a.getAttribute('data-all') + ']').forEach(function (x) { x.checked = true; }); check(); } });
+    done.addEventListener('click', function () {
+      var ops = b.ops.map(function (o) {
+        var k = cs.findIndex(function (c) { return opKey(c) === opKey(o); });
+        if (k < 0) return o;
+        if (picks[k] === 'theirs') return null;
+        return Object.assign({}, o, { was: cs[k].now });
+      });
+      m.close(); finish(ops, true);
+    });
+  }
+
+  /* ------------------------------------------------------------------------------------ who is here */
+  function dotOf(p) { return '<span class="face" style="--c:' + TAGS[hash(p.name || p.id) % TAGS.length] + '" title="' + esc((p.name || 'Someone') + (p.s ? ' · ' + p.s : '')) + '">' + esc(initials(p.name || '?')) + '</span>'; }
+  function paintHere() {
+    if (!root) return;
+    root.querySelectorAll('.onrow').forEach(function (x) { x.remove(); });
+    here.forEach(function (p) {
+      if (!p.r) return;
+      root.querySelectorAll('[data-row="' + String(p.r).replace(/["\\]/g, '') + '"]').forEach(function (row) {
+        var cell = row.querySelector('td, h3 span'); if (!cell) return;
+        var s = document.createElement('span'); s.className = 'onrow'; s.innerHTML = dotOf(p); s.title = (p.name || 'Someone') + ' has this open'; cell.insertBefore(s, cell.firstChild);
+      });
+    });
+  }
+  function hereMenu() {
+    modal('<h2>Here now</h2><div class="here-list"><div>' + dotOf({ id: 'me', name: store_get('who', '') || 'You' }) + '<b>' + esc(store_get('who', '') || 'You') + '</b><span class="muted">you</span></div>' +
+      here.map(function (p) { return '<div>' + dotOf(p) + '<b>' + esc(p.name || 'Someone') + '</b><span class="muted">' + esc(p.s || '') + (p.r ? ', a record open' : '') + '</span></div>'; }).join('') + '</div>' +
+      (here.length ? '' : '<p class="muted">Nobody else has the app open right now.</p>') + '<div class="foot"><button class="btn" data-who data-close>Change my name</button><button class="btn primary" data-close>Close</button></div>');
+  }
+
+  function setStatus(s) { if (status !== s) { status = s; updateFoot(); } if (s === 'server' && store) store.fullTold = false; }
 
   /* ------------------------------------------------------------------------------------ macros host */
   var host = {
@@ -270,13 +504,15 @@
     return SCREENS.map(function (s) {
       var n = s.kind === 'table' && wb.tableByName(s.table) ? wb.rows(wb.tableByName(s.table)).length : '';
       return '<a href="#' + encodeURIComponent(s.id) + '" class="' + (s === active ? 'on' : '') + '">' + icon(s.icon) + '<span>' + esc(s.label) + '</span>' + (n !== '' ? '<span class="count">' + n + '</span>' : '') + '</a>';
-    }).join('') + (MODE === 'server' ? '<a href="#activity" class="' + (active === 'activity' ? 'on' : '') + '">' + icon('clock') + '<span>Activity</span></a>' : '');
+    }).join('') + (MODE === 'server' ? '<a href="#activity" class="' + (active === 'activity' ? 'on' : '') + '">' + icon('clock') + '<span>Activity</span></a><a href="#backups" class="' + (active === 'backups' ? 'on' : '') + '">' + icon('copies') + '<span>Backups</span></a>' : '');
   }
   function statusPill() {
     if (status === 'preview') return '<span class="pill preview"><span class="dot"></span>Preview</span>';
     if (status === 'local') return '<span class="pill"><span class="dot"></span>Saved in this browser</span>';
+    if (status === 'unsaved') return '<span class="pill off"><span class="dot"></span>Not saved</span>';
+    if (status === 'full') return '<span class="pill off"><span class="dot"></span>Server can\'t save: ' + plural(queueSize, 'change') + ' waiting</span>';
     if (status === 'off') return '<span class="pill off"><span class="dot"></span>Offline' + (queueSize ? ': ' + queueSize + ' change' + (queueSize > 1 ? 's' : '') + ' waiting' : '') + '</span>';
-    return '<span class="pill live" title="Changes show up for everyone on the network"><span class="dot"></span>Live' + (people > 1 ? ' · ' + people + ' here' : '') + '</span>';
+    return '<button class="pill live" data-here title="Who is using the app now"><span class="dot"></span>Live' + (here.length ? '<span class="faces">' + here.slice(0, 4).map(dotOf).join('') + '</span>' + (here.length > 4 ? '+' + (here.length - 4) : '') : '') + '</button>';
   }
   function foot() {
     return statusPill() +
@@ -296,7 +532,7 @@
     updateFoot();
   }
   function renderNav() {
-    root.querySelector('.nav').innerHTML = navItems(current === 'activity' ? 'activity' : current);
+    root.querySelector('.nav').innerHTML = navItems(current);
     var tabs = SCREENS.slice(0, SCREENS.length > 4 ? 3 : 4);
     root.querySelector('.tabs').innerHTML = tabs.map(function (s) { return '<a href="#' + encodeURIComponent(s.id) + '" class="' + (s === current ? 'on' : '') + '">' + icon(s.icon) + '<span>' + esc(s.label) + '</span></a>'; }).join('') +
       (SCREENS.length > 4 || allActions().length || MODE === 'server' ? '<button data-moremenu>' + icon('more') + '<span>More</span></button>' : '');
@@ -313,7 +549,7 @@
   function route() {
     var h = decodeURIComponent((location.hash || '').slice(1));
     var prev = current;
-    if (h === 'activity' && MODE === 'server') current = 'activity';
+    if ((h === 'activity' || h === 'backups') && MODE === 'server') current = h;
     else current = SCREENS.filter(function (s) { return s.id === h; })[0] || SCREENS[0] || null;
     if (prev !== current) { selection = null; window.scrollTo(0, 0); }
     renderNav();
@@ -326,6 +562,7 @@
     var keep = view.querySelector('.tablewrap'), sx = keep ? keep.scrollLeft : 0, sy = keep ? keep.scrollTop : 0;
     if (!current) { view.innerHTML = '<div class="empty">' + icon('table') + '<h3>No screens</h3><p>This workbook has nothing to show yet.</p></div>'; return; }
     if (current === 'activity') { activity(view); return; }
+    if (current === 'backups') { backups(view); return; }
     document.title = current.label + ' · ' + APP.title;
     try {
       if (current.kind === 'table') tableScreen(view, current);
@@ -336,7 +573,8 @@
       view.innerHTML = '<div class="empty">' + icon('warn') + '<h3>This screen couldn\'t be drawn</h3><p>' + esc(e.message) + '</p></div>';
     }
     var tw = view.querySelector('.tablewrap'); if (tw && keep) { tw.scrollLeft = sx; tw.scrollTop = sy; }
-    var nav = root.querySelector('.nav'); if (nav && current !== 'activity') nav.innerHTML = navItems(current);
+    var nav = root.querySelector('.nav'); if (nav) nav.innerHTML = navItems(current);
+    paintHere();
   }
   function macroButtons(sheet) {
     return allActions().filter(function (a) { return a.sheet === sheet; }).map(function (a) {
@@ -473,12 +711,15 @@
     var t = wb.tableByName(sc.table), cols = colSpecs(sc, t).filter(function (c) { return !c.hidden || c.type === 'formula'; });
     var rows = wb.rows(t), idx = rowId ? rows.findIndex(function (r) { return r.id === rowId; }) : -1;
     if (rowId && idx < 0) { toast('That row was just deleted by someone else.', 'bad'); return; }
-    var r = idx >= 0 ? t._d1 + idx : null, isNew = idx < 0;
+    var r = idx >= 0 ? t._d1 + idx : null, isNew = idx < 0, base = {}, start = {}, auto = {};
+    var rowAt = function () { var i = wb.rows(t).findIndex(function (x) { return x.id === rowId; }); return i < 0 ? null : t._d1 + i; };  // rows move while this is open
     var titleCol = cols.filter(function (c) { return c.name === sc.titleCol; })[0] || cols[0];
     if (!isNew) selection = { sheet: t.sheet, r1: r, c1: t._c1, r2: r, c2: t._c2, id: rowId };
     var titleVal = isNew ? '' : show(wb.value(t.sheet, r, t._c1 + titleCol.j), null, titleCol.type);
     var fields = cols.map(function (c) {
       var v = isNew ? nextId(t, c) : wb.value(t.sheet, r, t._c1 + c.j);
+      if (isNew && v != null) auto[c.j] = v;
+      if (!isNew) base[c.j] = raw(rows[idx].c[c.j]);
       var dv = colValidation(t, c.j);
       var fmt = fmtFor(c, isNew ? null : wb.fmtAt(t.sheet, r, t._c1 + c.j));
       var opts = c.type !== 'formula' ? optionsFor(t, c.j, c, r) : null;
@@ -490,10 +731,35 @@
         editorFor(c, v, opts, fmt) + (hint ? '<div class="hint">' + esc(hint) + '</div>' : '') + '<div class="err" hidden></div></label>';
     }).join('');
     var hist = !isNew && MODE === 'server' ? '<details class="hist" data-hist><summary>' + icon('clock') + 'History <span class="faint small">who changed what</span></summary><div class="hist-list"><p class="small muted">Loading…</p></div></details>' : '';
-    var m = modal('<h2>' + esc(isNew ? 'New ' + singular(sc.label).toLowerCase() : titleVal || singular(sc.label)) + '</h2><form data-rec novalidate><div class="fields2">' + fields + '</div>' + hist +
+    var m = modal('<h2>' + esc(isNew ? 'New ' + singular(sc.label).toLowerCase() : titleVal || singular(sc.label)) + '</h2><div class="rec-here" aria-live="polite"></div><form data-rec novalidate><div class="fields2">' + fields + '</div>' + hist +
       '<div class="foot">' + (!isNew && !APP.readOnly ? '<button type="button" class="btn danger left" data-del>' + icon('trash') + 'Delete</button>' : '') +
-      '<button type="button" class="btn" data-close>Cancel</button>' + (APP.readOnly ? '' : '<button class="btn primary">' + (isNew ? 'Add' : 'Save') + '</button>') + '</div></form>', { wide: true, onclose: function () { renderScreen(); } });
-    var form = m.el.querySelector('form');
+      '<button type="button" class="btn" data-close>Cancel</button>' + (APP.readOnly ? '' : '<button class="btn primary">' + (isNew ? 'Add' : 'Save') + '</button>') + '</div></form>', { wide: true, onclose: function () { openRec = ''; recHook = null; renderScreen(); } });
+    var form = m.el.querySelector('form'), hereEl = m.el.querySelector('.rec-here');
+    var read = function (c) { return JSON.stringify(readEditor(form, c)); };
+    cols.forEach(function (c) { start[c.j] = read(c); });
+    if (!isNew) openRec = rowId;
+    /* While this is open: who else has it open, and what they save. A field nobody touched here follows along; one
+       that was typed in stays as typed, with a note (saving then asks which version to keep). */
+    if (!isNew && MODE !== 'preview') recHook = function () {
+      var rr = rowAt(), with_ = here.filter(function (p) { return p.r === rowId; });
+      hereEl.innerHTML = rr == null ? '<p class="note bad">' + icon('warn') + 'Someone deleted this row just now. Save to bring it back with your changes.</p>' :
+        with_.length ? '<p class="note">' + with_.map(dotOf).join('') + esc(with_.map(function (p) { return p.name || 'Someone'; }).join(', ')) + (with_.length > 1 ? ' have' : ' has') + ' this open too</p>' : '';
+      if (rr == null) return;
+      cols.forEach(function (c) {
+        if (c.type === 'formula') return;
+        var now = raw(wb.rows(t)[rr - t._d1].c[c.j]), f = form.querySelector('[data-f="' + c.j + '"]');
+        if (!f || JSON.stringify(now) === JSON.stringify(base[c.j])) return;
+        var note = f.querySelector('.moved') || f.appendChild(Object.assign(document.createElement('div'), { className: 'moved' })), val = wb.value(t.sheet, rr, t._c1 + c.j), fmt = fmtFor(c, wb.fmtAt(t.sheet, rr, t._c1 + c.j));
+        if (read(c) !== start[c.j]) { note.textContent = 'Someone just changed this to ' + (show(val, fmt, c.type) || '(empty)') + '. Saving asks you which one to keep.'; return; }
+        var ed = f.querySelector('.affix, .toggle, select, textarea, input'), tmp = document.createElement('div');
+        tmp.innerHTML = editorFor(c, val, optionsFor(t, c.j, c, rr), fmt);
+        var focused = ed.contains(document.activeElement); ed.replaceWith(tmp.firstChild);
+        if (focused) { var fe = f.querySelector('input, select, textarea'); if (fe) fe.focus(); }
+        base[c.j] = now; start[c.j] = read(c); note.textContent = 'Just changed by someone else';
+      });
+      preview();
+    };
+    if (recHook) { recHook(); if (store.poll) store.poll(); }
     var histEl = m.el.querySelector('[data-hist]');
     if (histEl) histEl.addEventListener('toggle', function () {
       if (!histEl.open || histEl.getAttribute('data-loaded')) return;
@@ -513,7 +779,8 @@
     var calcCols = cols.filter(function (c) { return c.type === 'formula'; });
     var preview = function () {
       if (!calcCols.length) return;
-      var snap = clone(wb.state), rr = r;
+      var snap = clone(wb.state), rr = isNew ? null : rowAt();
+      if (!isNew && rr == null) return;
       try {
         if (isNew) { wb.addRow(t, cols.map(function () { return null; })); rr = t._d1 + wb.rows(t).length - 1; }
         cols.forEach(function (c) { if (c.type === 'formula') return; var v = readEditor(form, c); if (v !== undefined) wb.setCell(t.sheet, rr, t._c1 + c.j, v); });
@@ -528,18 +795,26 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       form.querySelectorAll('.err').forEach(function (x) { x.hidden = true; }); form.querySelectorAll('.field.bad').forEach(function (x) { x.classList.remove('bad'); });
-      var snap = clone(wb.state), ops = [], rr = r, changed = [];
+      var snap = clone(wb.state), ops = [], rr = isNew ? null : rowAt(), changed = [], gone = !isNew && rr == null;
       if (isNew) { ops.push(wb.addRow(t, cols.map(function () { return null; }))); rr = t._d1 + wb.rows(t).length - 1; }
       cols.forEach(function (c) {
         if (c.type === 'formula') return;
         var v = readEditor(form, c);
         if (v === undefined) return;
-        var old = isNew ? null : wb.value(t.sheet, rr, t._c1 + c.j);
-        if (!isNew && (old === v || (old == null && v == null))) return;
+        if (!isNew && read(c) === start[c.j]) return;  // only what was changed here is sent, never what was just on the screen
         if (isNew && v == null) return;
-        ops = ops.concat(wb.setCell(t.sheet, rr, t._c1 + c.j, v));
+        if (gone) { var gc = SE.cellFromInput(v); ops.push({ t: 'rset', tb: t.name, id: rowId, ci: c.j, v: gc.v, f: gc.f || null, was: base[c.j] }); return; }
+        var made = wb.setCell(t.sheet, rr, t._c1 + c.j, v);
+        made.forEach(function (op) { if (!isNew) op.was = base[c.j]; else if (auto[c.j] != null && auto[c.j] === v) op.seq = true; });
+        ops = ops.concat(made);
         changed.push({ r: rr, c: t._c1 + c.j });
       });
+      if (gone) {
+        m.close();
+        if (ops.length) store.send(ops); else toast('Someone deleted that row. You can bring it back in Backups.');
+        return;
+      }
+      if (!isNew && !ops.length) { m.close(); return; }
       // check every field against the workbook's rules, now that the row has its new values
       var problems = [], warnings = [];
       cols.forEach(function (c) {
@@ -551,10 +826,16 @@
       });
       var finish = function () {
         var rowNow = wb.rows(t)[rr - t._d1];
-        store.send(ops).then(function () { return fireChange(t.sheet, changed); }).then(function () { renderScreen(); });
+        var sent = store.send(ops);
         m.close();
         if (rowNow) selection = { sheet: t.sheet, r1: rr, c1: t._c1, r2: rr, c2: t._c2, id: rowNow.id };
-        toast(isNew ? 'Added' : 'Saved', 'good');
+        sent.then(function (r) {
+          if (r && r.conflict) return;
+          toast((isNew ? 'Added' : 'Saved') + (r && r.offline ? ' on this device. It goes to the server when it can be reached.' : ''), r && r.offline ? '' : 'good');
+          var row = rowNow && wb.rows(t).findIndex(function (x) { return x.id === rowNow.id; });  // it may have moved while saving
+          if (row == null || row < 0) return;
+          return fireChange(t.sheet, changed.map(function (c) { return { r: t._d1 + row, c: c.c }; }));
+        }).then(function () { renderScreen(); });
       };
       if (problems.length) {
         wb.state = snap; wb.index();
@@ -578,7 +859,7 @@
     });
     var del = m.el.querySelector('[data-del]');
     if (del) del.addEventListener('click', function () {
-      confirmBox('Delete this ' + singular(sc.label).toLowerCase() + '? This can\'t be undone.', 'Delete', true).then(function (yes) {
+      confirmBox('Delete this ' + singular(sc.label).toLowerCase() + '? ' + (MODE === 'server' ? 'You can bring it back from Backups.' : 'This can\'t be undone.'), 'Delete', true).then(function (yes) {
         if (!yes) return;
         var ops = wb.deleteRow(t, rowId);
         store.send(ops);
@@ -779,15 +1060,18 @@
     view.innerHTML = html;
     var form = view.querySelector('[data-sheetform]');
     form.addEventListener('submit', function (e) { e.preventDefault(); });
+    form.addEventListener('focusin', function (e) { var f = e.target.closest('[data-ref]'), p = f && SE.parseA1(f.getAttribute('data-ref')); if (p) f.ssWas = targetOf(s, p.r, p.c); });  // the value they start from
     form.addEventListener('change', function (e) {
       var f = e.target.closest('[data-ref]'); if (!f) return;
       var p = SE.parseA1(f.getAttribute('data-ref')), type = f.getAttribute('data-type');
       var v = readEditor(f, { j: +f.getAttribute('data-k'), type: type, fmt: wb.fmtAt(s, p.r, p.c) });
       var res = wb.check(s, p.r, p.c, v), er = f.querySelector('.err');
       f.classList.remove('bad'); er.hidden = true;
+      var tg = f.ssWas && f.ssWas.r === p.r && f.ssWas.c === p.c ? f.ssWas : targetOf(s, p.r, p.c);
       var commit = function () {
-        var ops = wb.setCell(s, p.r, p.c, v);
-        store.send(ops).then(function () { return fireChange(s, [{ r: p.r, c: p.c }]); }).then(function () { refreshForm(view, sc); });
+        var ops = setTarget(tg, v);
+        f.ssWas = targetOf(s, p.r, p.c);
+        store.send(ops).then(function (r) { if (r && r.conflict) return; return fireChange(s, [{ r: p.r, c: p.c }]); }).then(function () { refreshForm(view, sc); });
         refreshForm(view, sc);
       };
       if (!res.ok && !res.warn) { f.classList.add('bad'); er.textContent = res.message; er.hidden = false; return; }
@@ -866,15 +1150,15 @@
     var cur = cell && cell.f ? '=' + cell.f : (function () { var v = wb.value(sc.sheet, sel.r, sel.c), f = wb.fmtAt(sc.sheet, sel.r, sel.c); return v == null ? '' : typeof v === 'number' && f && SE.isDateFmt(f) ? SE.serialToIso(v) : SE.toStr(v); })();
     td.innerHTML = '<input type="text" value="' + esc(start != null ? start : cur) + '">';
     var inp = td.querySelector('input'); inp.focus(); if (start == null) inp.select();
-    var done = false;
+    var done = false, tg = targetOf(sc.sheet, sel.r, sel.c);
     var commit = function (save, move) {
       if (done) return; done = true;
       if (save && inp.value !== cur) {
         var f = wb.fmtAt(sc.sheet, sel.r, sel.c), v = SE.parseInput(inp.value, f);
         var res = wb.check(sc.sheet, sel.r, sel.c, v);
         if (!res.ok && !res.warn) { toast(res.message, 'bad'); renderScreen(); return; }
-        var ops = wb.setCell(sc.sheet, sel.r, sel.c, v);
-        store.send(ops).then(function () { return fireChange(sc.sheet, [{ r: sel.r, c: sel.c }]); }).then(function () { renderScreen(); });
+        var ops = setTarget(tg, v);
+        store.send(ops).then(function (r) { if (r && r.conflict) return; return fireChange(sc.sheet, [{ r: tg.r, c: tg.c }]); }).then(function () { if (!root.querySelector('table.sheet td input')) renderScreen(); });
       }
       renderScreen();
       if (move) gridSelect(root.querySelector('[data-view]'), sc, sel.r + move[0], sel.c + move[1]);
@@ -890,7 +1174,7 @@
   /* ------------------------------------------------------------------------------------ activity */
   function logWhen(at) { return new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
   function logRow(it, text) {
-    return '<div class="row"><span class="who">' + esc(it.who || 'Someone') + '</span><span class="what">' + esc(text == null ? it.text : text) + '</span><span class="when">' + esc(logWhen(it.at)) + '</span></div>';
+    return '<div class="row"><span class="who">' + esc(it.who || 'Someone') + '</span><span class="what">' + esc(text == null ? it.text : text) + '</span>' + (it.back && !APP.readOnly ? '<button class="btn sm" data-undelete="' + it.back + '">' + icon('back') + 'Bring back</button>' : '') + '<span class="when">' + esc(logWhen(it.at)) + '</span></div>';
   }
   /* Who changed what, newest first: search the changes, pick one person, or download the whole log for Excel. */
   function activity(view) {
@@ -923,6 +1207,67 @@
     whoIn.addEventListener('change', function () { f.who = whoIn.value; load(); });
     view.ssReloadLog = load;
     load();
+  }
+
+  /* ------------------------------------------------------------------------------------ backups */
+  var KINDS = { day: 'How the day started', kept: 'Made by hand', 'before-restore': 'Just before a copy was put back', 'before-reset': 'Just before starting over', 'before-update': 'Just before a new version of the app' };
+  function dayName(d) { return new Date(d + 'T12:00:00').toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }); }
+  function backups(view) {
+    document.title = 'Backups · ' + APP.title;
+    if (view.querySelector('[data-copies]') && view.ssReload) { view.ssReload(); return; }
+    view.innerHTML = '<div class="head"><div class="grow"><h1>' + icon('copies') + 'Backups</h1><p>The app keeps a copy of everything at the start of each day it is used. Look inside one, then put back all of it or just one table.</p></div>' +
+      (APP.readOnly ? '' : '<div class="actions"><button class="btn" data-makecopy>' + icon('plus') + 'Make a copy now</button></div>') + '</div><div data-problem></div>' +
+      '<div class="two"><section><h2>Copies</h2><div data-copies><p class="muted">Loading…</p></div></section><section><h2>Deleted rows</h2><div data-deleted></div></section></div>';
+    var load = view.ssReload = function () {
+      store.api('api/backups').then(function (d) {
+        if (!view.isConnected || current !== 'backups') return;
+        view.querySelector('[data-problem]').innerHTML = d.problem ? '<p class="note bad">' + icon('warn') + esc(d.problem) + '</p>' : '';
+        view.querySelector('[data-copies]').innerHTML = d.items.map(function (x) {
+          return '<div class="line"><div><b>' + esc(dayName(x.day)) + (x.at ? ', ' + esc(new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : '') + '</b><span>' + esc(KINDS[x.kind] || '') + '</span></div><button class="btn sm" data-look="' + esc(x.id) + '">Look inside</button></div>';
+        }).join('') || '<p class="muted">No copies yet. The first one is made today.</p>';
+        view.querySelector('[data-deleted]').innerHTML = d.deleted.map(function (x) {
+          return '<div class="line"><div><b>' + esc(x.row || 'An empty row') + '</b><span>' + esc(x.tb + ' · ' + (x.who || 'Someone') + ', ' + logWhen(x.at)) + '</span></div>' + (APP.readOnly ? '' : '<button class="btn sm" data-undelete="' + x.id + '">' + icon('back') + 'Bring back</button>') + '</div>';
+        }).join('') || '<p class="muted">Nothing has been deleted. When a row is, it waits here.</p>';
+      }, function (e) { if (e.pin) { location.reload(); return; } view.querySelector('[data-copies]').innerHTML = '<p class="muted">The server can\'t be reached right now.</p>'; });
+    };
+    load();
+  }
+  function undelete(btn) {
+    busy(btn, store.api('api/undelete', { id: +btn.getAttribute('data-undelete') }).then(function (r) {
+      store.rev = r.rev; remote(r.state); toast('It is back in ' + r.tb, 'good'); renderScreen();
+    }, function (e) { toast(e.status ? e.message : 'The server can\'t be reached right now.', 'bad'); renderScreen(); }));
+  }
+  function copyDialog(id, title) {
+    var m = modal('<h2>' + esc(title) + '</h2><div data-cmp><p class="muted">Comparing it with how things are now…</p></div>', { wide: true }), box = m.el.querySelector('[data-cmp]'), rev = 0;
+    var say = function (p) {
+      if (p.cells) return plural(p.cells, 'cell') + (p.cells === 1 ? ' changes' : ' change');
+      var a = []; if (p.back) a.push(plural(p.back, 'row') + (p.back === 1 ? ' comes back' : ' come back')); if (p.gone) a.push(plural(p.gone, 'row') + (p.gone === 1 ? ' goes away' : ' go away')); if (p.changed) a.push(plural(p.changed, 'row') + (p.changed === 1 ? ' changes' : ' change'));
+      return a.join(', ') || 'the same as now';
+    };
+    var draw = function () {
+      store.api('api/backups/compare?id=' + encodeURIComponent(id)).then(function (d) {
+        rev = d.rev;
+        var diff = d.parts.filter(function (p) { return p.cells || p.back || p.gone || p.changed; }), same = d.parts.filter(function (p) { return diff.indexOf(p) < 0; });
+        box.innerHTML = diff.length ? diff.map(function (p) {
+          return '<div class="part"><label class="toggle"><input type="checkbox" checked data-part="' + esc(p.part) + '"' + (APP.readOnly ? ' disabled' : '') + '><b>' + esc(p.name) + '</b><span>' + esc(say(p)) + '</span></label><ul>' +
+            p.lines.map(function (l) { return '<li class="' + l.kind + '"><b>' + esc(l.row) + '</b> ' + esc(l.text) + '</li>'; }).join('') + '</ul></div>';
+        }).join('') + (same.length ? '<p class="small muted">The same as now: ' + esc(same.map(function (p) { return p.name; }).join(', ')) + '</p>' : '') +
+          (APP.readOnly ? '' : '<p class="small muted">A copy of how things are now is made first, so this can be undone too. Everyone using the app sees the change.</p>') +
+          '<div class="foot"><button class="btn" data-close>Leave things as they are</button>' + (APP.readOnly ? '' : '<button class="btn primary" data-put></button>') + '</div>'
+          : '<p>This copy is the same as how things are now, so there is nothing to put back.</p><div class="foot"><button class="btn primary" data-close>Close</button></div>';
+        var put = box.querySelector('[data-put]'); if (!put) return;
+        var boxes = [].slice.call(box.querySelectorAll('[data-part]')), chosen = function () { return boxes.filter(function (b) { return b.checked; }); };
+        var label = function () { var n = chosen().length; put.textContent = n === boxes.length ? 'Put all of this back' : n ? 'Put back ' + chosen().map(function (b) { return b.getAttribute('data-part').slice(2); }).join(', ') : 'Choose what to put back'; put.disabled = !n; };
+        boxes.forEach(function (b) { b.addEventListener('change', label); }); label();
+        put.addEventListener('click', function () {
+          var parts = chosen().map(function (b) { return b.getAttribute('data-part'); });
+          busy(put, store.flush().then(function () { return store.api('api/backups/restore', { id: id, parts: parts.length === boxes.length ? 'all' : parts, rev: rev }); }).then(function (r) {
+            m.close(); store.rev = store.noticeSeen = r.rev; remote(r.state); toast('Done. The way it was before is kept as a copy too.', 'good'); if (current === 'backups') renderScreen();
+          }, function (e) { toast(e.status ? e.message : 'The server can\'t be reached, so nothing was changed.', 'bad'); if (e.status) draw(); }));
+        });
+      }, function (e) { box.innerHTML = '<p>' + esc(e.status ? e.message : 'The server can\'t be reached right now.') + '</p><div class="foot"><button class="btn primary" data-close>Close</button></div>'; });
+    };
+    draw();
   }
 
   /* ------------------------------------------------------------------------------------ menus */
@@ -972,7 +1317,7 @@
   }
   function moreMenu() {
     var m = modal('<h2>' + esc(APP.title) + '</h2><nav class="nav">' + navItems(current) + '</nav><div class="side-foot" style="border:0;margin-top:14px">' + foot() + '</div>');
-    m.el.addEventListener('click', function (e) { if (e.target.closest('a,button.linkbtn,[data-macro]')) setTimeout(m.close, 0); });
+    m.el.addEventListener('click', function (e) { if (e.target.closest('a,button.linkbtn,[data-macro],[data-here]')) setTimeout(m.close, 0); });
   }
   function askName(force) {
     if (MODE !== 'server') return Promise.resolve();
@@ -988,7 +1333,7 @@
     info.then(function (d) {
       modal('<h2>' + esc(APP.title) + '</h2><p>Made with Sheetsmith from <b>' + esc((BP.file && BP.file.name) || 'a workbook') + '</b>' + (META.built ? ' on ' + esc(new Date(META.built).toLocaleDateString()) : '') + '.</p>' +
         (d && d.urls && d.urls.length ? '<p class="muted">Open it on any phone or computer on the same network:</p>' + d.urls.map(function (u) { return '<p><a class="btn" href="' + esc(u) + '">' + icon('wifi') + esc(u) + '</a></p>'; }).join('') : '') +
-        '<p class="muted small">Data: ' + (MODE === 'server' ? 'kept on the computer running server.py (data/app.db), with daily backups.' : MODE === 'local' ? 'saved in this browser only.' : 'this is a preview: nothing is saved.') + '</p>' +
+        '<p class="muted small">Data: ' + (MODE === 'server' ? 'kept on the computer running server.py (data/app.db), with a copy every day (see Backups).' : MODE === 'local' ? 'saved in this browser only.' : 'this is a preview: nothing is saved.') + '</p>' +
         '<div class="foot"><button class="btn primary" data-close>Close</button></div>');
     });
   }
@@ -1011,6 +1356,11 @@
       if (el.closest('[data-macros]')) { macrosMenu(); return; }
       if (el.closest('[data-moremenu]')) { moreMenu(); return; }
       if (el.closest('[data-who]')) { askName(true); return; }
+      if (el.closest('[data-here]')) { hereMenu(); return; }
+      var und = el.closest('[data-undelete]'); if (und) { undelete(und); return; }
+      var look = el.closest('[data-look]'); if (look) { copyDialog(look.getAttribute('data-look'), look.closest('.line').querySelector('b').textContent); return; }
+      var mk = el.closest('[data-makecopy]');
+      if (mk) { busy(mk, store.flush().then(function () { return store.api('api/backups/make', {}); }).then(function () { toast('Copy made', 'good'); renderScreen(); }, function (e) { toast(e.status ? e.message : 'The server can\'t be reached right now.', 'bad'); })); return; }
       if (el.closest('[data-about]')) { about(); return; }
       if (el.closest('[data-theme]')) {
         var t = document.documentElement.getAttribute('data-theme'), dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
@@ -1040,7 +1390,7 @@
         var mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], Tab: [0, e.shiftKey ? -1 : 1] }[e.key];
         if (mv) { e.preventDefault(); gridSelect(view, current, sel.r + mv[0], sel.c + mv[1]); return; }
         if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); gridEdit(view, current); return; }
-        if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); var c0 = wb.cellAt(current.sheet, sel.r, sel.c); if (c0 && !c0.virtual && !APP.readOnly) { store.send(wb.setCell(current.sheet, sel.r, sel.c, null)); renderScreen(); } return; }
+        if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); var c0 = wb.cellAt(current.sheet, sel.r, sel.c); if (c0 && !c0.virtual && !APP.readOnly) { store.send(setTarget(targetOf(current.sheet, sel.r, sel.c), null)); renderScreen(); } return; }
         if ((e.key || '').length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); gridEdit(view, current, e.key); }
       }
     });
@@ -1066,12 +1416,11 @@
     frame();
     wire();
     route();
+    if (store instanceof ServerStore) {
+      store.onRemote = remote;
+      if (store.queue.length) { store.queue.forEach(function (b) { wb.apply(clone(b.ops)); }); renderScreen(); }
+    }
     if (store.start) store.start();
-    if (store instanceof ServerStore) store.onRemote = function (st) {
-      wb.state = st; wb.index();
-      if (store.queue.length) wb.apply(clone(store.queue));
-      if (!document.querySelector('.modal-wrap')) renderScreen(); else renderNav();
-    };
     if (machine) machine.fire('Workbook_Open', null).then(function (r) { if (r) applyResult(r, true); });
     askName(false);
     if (window.parent !== window) window.parent.postMessage({ ss: 'ready' }, '*');
@@ -1094,6 +1443,6 @@
     status = MODE === 'preview' ? 'preview' : MODE === 'local' ? 'local' : 'server';
     start();
   }
-  window.SS_APP = { get wb() { return wb; }, get machine() { return machine; }, go: go, run: function (n) { return runMacro(n); }, mode: MODE, openRecord: function (id, rowId) { openRecord(SCREENS.filter(function (s) { return s.id === id; })[0], rowId); } };
+  window.SS_APP = { get wb() { return wb; }, get machine() { return machine; }, go: go, run: function (n) { return runMacro(n); }, mode: MODE, get store() { return store; }, get here() { return here; }, openRecord: function (id, rowId) { openRecord(SCREENS.filter(function (s) { return s.id === id; })[0], rowId); } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

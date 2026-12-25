@@ -1,0 +1,23 @@
+/* New Dawn layout kit: open, flowing sections instead of box after box. Uses the app's own tokens (--c-*).
+   Same file in every app (APP_MAKER/new-dawn/kit). App-specific looks go in the app's own css. */
+.nd-stage { position: relative; isolation: isolate; min-height: 280px; overflow: hidden; }
+.nd-stage > .nd-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .5s ease-out; z-index: 0; touch-action: pan-y; }
+.nd-stage.nd-on > .nd-canvas { opacity: 1; }
+.nd-stage > .nd-still { position: absolute; inset: 0; z-index: 0; transition: opacity .5s ease-out; }
+.nd-stage.nd-on > .nd-still { opacity: 0; pointer-events: none; }
+.nd-stage > .nd-over { position: relative; z-index: 1; }
+/* an open section: no border, no box; sections are separated by space and a soft change of ground */
+.nd-flow { background: none; border: 0; box-shadow: none; padding-block: clamp(32px, 6vw, 88px); }
+.nd-tint { background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--c-brand, #567) 7%, transparent) 22% 78%, transparent); }
+.nd-split { display: grid; gap: clamp(20px, 4vw, 64px); align-items: center; }
+@media (min-width: 860px) { .nd-split { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
+.nd-rows > * + * { border-top: 1px solid color-mix(in srgb, var(--c-ink, #222) 14%, transparent); }
+.nd-rows > * { padding-block: 16px; }
+/* glass: short labels and controls over a scene only. Forms, tables and long text use .nd-solid */
+.nd-glass { background: color-mix(in srgb, var(--c-surface, #fff) 80%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
+  color: var(--c-ink, #222); border-radius: var(--radius, 16px); padding: 14px 18px; }
+.nd-solid { background: var(--c-surface, #fff); color: var(--c-ink, #222); border-radius: var(--radius, 16px); padding: clamp(16px, 2.5vw, 28px); }
+@supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) { .nd-glass { background: var(--c-surface, #fff); } }
+@media (prefers-reduced-transparency: reduce) { .nd-glass { background: var(--c-surface, #fff); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+@media (prefers-reduced-motion: reduce) { .nd-stage > .nd-canvas, .nd-stage > .nd-still { transition: none; } }
+@media print { .nd-stage > .nd-canvas { display: none; } .nd-stage.nd-on > .nd-still { opacity: 1; } }

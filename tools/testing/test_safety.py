@@ -1,0 +1,282 @@
+"""Nobody's work gets lost: two people, weak Wi-Fi, restores, damaged copies, a full disk, on the real server.py.
+
+    python -I tools/testing/test_safety.py   -> SAFETY OK
+
+Builds the Juniper Bakery example, starts its server and talks to it the way the app does.
+"""
+import json
+import os
+import pathlib
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+
+HERE = pathlib.Path(__file__).resolve().parent
+PROJECT = HERE.parents[1]
+tmp = pathlib.Path(tempfile.mkdtemp(prefix="ss-safety-"))
+shutil.copytree(PROJECT / "server_code", tmp / "app")
+(tmp / "app" / "__init__.py").write_text("")
+os.environ["ANVIL_APP_YAML"] = str(PROJECT / "anvil.yaml")
+sys.path[:0] = [str(HERE / "mock"), str(tmp)]
+from app import Blueprint, SampleBooks, WorkbookReader  # noqa: E402
+
+fname, data = SampleBooks.build("bakery")
+bp = Blueprint.analyze(WorkbookReader.read_workbook(data, fname))
+(tmp / "bp.json").write_text(json.dumps(bp), encoding="utf-8")
+(tmp / "settings.json").write_text(json.dumps({"title": "Safety"}), encoding="utf-8")
+r = subprocess.run(["node", str(HERE / "build_app.js"), str(tmp / "bp.json"), str(tmp / "out"), str(tmp / "settings.json")], capture_output=True, text=True, encoding="utf-8")
+assert '"ok":true' in r.stdout, r.stdout + r.stderr
+folder = tmp / "out" / "safety"
+copies = folder / "data" / "backups"
+S = {}
+
+
+def start(*args):
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    S["p"] = subprocess.Popen([sys.executable, "-X", "utf8", "server.py", "--port", str(port), "--no-browser", "--host", "127.0.0.1", *args], cwd=str(folder),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+    S["base"] = "http://127.0.0.1:%d" % port
+    for _ in range(80):
+        try:
+            return urllib.request.urlopen(S["base"] + "/", timeout=1).read()
+        except Exception:
+            if S["p"].poll() is not None:
+                raise SystemExit("server.py stopped: " + S["p"].stdout.read())
+            time.sleep(0.1)
+    raise SystemExit("server.py didn't start")
+
+
+def stop(hard=False):
+    (S["p"].kill if hard else S["p"].terminate)()
+    S["p"].wait(timeout=10)
+
+
+def http(path, body=None, who="", ctype="application/json"):
+    h = {"Content-Type": ctype, "X-Who": who, "X-Client": "c" + who.lower()}
+    req = urllib.request.Request(S["base"] + path, data=json.dumps(body).encode() if body is not None else None, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as x:
+            return x.status, json.loads(x.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+def state():
+    return http("/api/state")[1]
+
+
+def orders(s=None):
+    return (s or state())["state"]["tables"]["Orders"]["rows"]
+
+
+def cell(row_id, ci, s=None):
+    c = next(x for x in orders(s) if x["id"] == row_id)["c"]
+    return (c[ci] or {}).get("v") if ci < len(c) else None
+
+
+cols = [c["name"] for c in next(t for t in bp["tables"] if t["name"] == "Orders")["columns"]]
+CUST, QTY, STATUS, NO = cols.index("Customer") if "Customer" in cols else 2, 5, 9, 0
+start()
+try:
+    s0 = state()
+    A, B, C = [r["id"] for r in orders(s0)[:3]]
+    was = lambda ci, i=A: {"v": cell(i, ci, s0)}
+
+    # 1. two people, the same field: the second save is refused and nothing of it is applied
+    code, one = http("/api/ops", {"base": s0["rev"], "batch": "b1", "ops": [{"t": "rset", "tb": "Orders", "id": A, "ci": STATUS, "v": "Baking", "was": was(STATUS)}]}, "Sam")
+    assert code == 200 and "conflicts" not in one
+    code, two = http("/api/ops", {"base": s0["rev"], "batch": "b2", "ops": [
+        {"t": "rset", "tb": "Orders", "id": A, "ci": QTY, "v": 99, "was": was(QTY)}, {"t": "rset", "tb": "Orders", "id": A, "ci": STATUS, "v": "Late", "was": was(STATUS)}]}, "Priya")
+    c = two["conflicts"]
+    assert len(c) == 1 and c[0]["now"]["v"] == "Baking" and c[0]["who"] == "Sam" and c[0]["at"], c
+    assert cell(A, STATUS) == "Baking" and cell(A, QTY) == cell(A, QTY, s0), "a refused save leaves nothing half done"
+    assert cell(A, STATUS, two) == "Baking", "and brings the newest data with it"
+    # she decides: her version wins, knowingly
+    code, three = http("/api/ops", {"base": two["rev"], "batch": "b3", "ops": [{"t": "rset", "tb": "Orders", "id": A, "ci": STATUS, "v": "Late", "was": {"v": "Baking"}}]}, "Priya")
+    assert "conflicts" not in three and cell(A, STATUS) == "Late"
+
+    # 2. two people, different fields of one record: both are kept. Same answer twice: no quarrel
+    http("/api/ops", {"base": 1, "batch": "b4", "ops": [{"t": "rset", "tb": "Orders", "id": B, "ci": STATUS, "v": "Baking", "was": was(STATUS, B)}]}, "Sam")
+    code, x = http("/api/ops", {"base": 1, "batch": "b5", "ops": [{"t": "rset", "tb": "Orders", "id": B, "ci": QTY, "v": 77, "was": was(QTY, B)}]}, "Priya")
+    assert "conflicts" not in x and cell(B, QTY) == 77 and cell(B, STATUS) == "Baking"
+    code, x = http("/api/ops", {"base": 1, "batch": "b6", "ops": [{"t": "rset", "tb": "Orders", "id": B, "ci": STATUS, "v": "Baking", "was": was(STATUS, B)}]}, "Priya")
+    assert "conflicts" not in x, "both typed the same: fine"
+
+    # 3. numbers and blanks compare by value; a cell on a sheet is protected too
+    code, x = http("/api/ops", {"base": 1, "batch": "b7", "ops": [{"t": "rset", "tb": "Orders", "id": B, "ci": QTY, "v": 78, "was": {"v": 77.0}}]}, "Sam")
+    assert "conflicts" not in x
+    http("/api/ops", {"base": 1, "batch": "b8", "ops": [{"t": "cell", "s": "Summary", "a": "H9", "v": "first", "was": {}}]}, "Sam")
+    code, x = http("/api/ops", {"base": 1, "batch": "b9", "ops": [{"t": "cell", "s": "Summary", "a": "H9", "v": "second", "was": {"v": None}}]}, "Priya")
+    assert x["conflicts"][0]["now"]["v"] == "first" and x["conflicts"][0]["who"] == "Sam", x["conflicts"]
+    assert [o["a"] for o in x["conflicts"]] == ["H9"]
+
+    # 4. weak Wi-Fi: the same batch sent twice is done once (row inserts would move the whole sheet twice)
+    n0 = state()
+    batch = {"base": n0["rev"], "batch": "rows1", "ops": [{"t": "rowsins", "s": "Summary", "r": 1, "n": 1}]}
+    http("/api/ops", batch, "Sam")
+    after = state()
+    code, again = http("/api/ops", batch, "Sam")
+    assert again.get("again") and state()["rev"] == after["rev"] and state()["state"] == after["state"]
+
+    # 5. two new orders at the same moment never get the same number
+    base = [r["c"][NO]["v"] for r in orders()]
+    nxt = max(base) + 1
+    res = {}
+
+    def new_order(name):
+        res[name] = http("/api/ops", {"base": 1, "batch": "new" + name, "ops": [{"t": "radd", "tb": "Orders", "id": "n" + name, "c": [None] * len(cols)}, {"t": "rset", "tb": "Orders", "id": "n" + name, "ci": NO, "v": nxt, "seq": True}]}, name)[1]
+    ts = [threading.Thread(target=new_order, args=("P%d" % i,)) for i in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    nums = [r["c"][NO]["v"] for r in orders()]
+    assert len(nums) == len(set(nums)) == len(base) + 8, sorted(nums)
+    assert sum(len(v["renumbered"]) for v in res.values()) == 7, "seven people are told their number changed"
+
+    # 6. sixty saves at once on sixty different things: none is lost
+    def bump(i):
+        http("/api/ops", {"base": 1, "batch": "par%d" % i, "ops": [{"t": "cell", "s": "Summary", "a": "K%d" % (i + 20), "v": i, "was": {}}]}, "T%d" % i)
+    ts = [threading.Thread(target=bump, args=(i,)) for i in range(60)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    cells = state()["state"]["sheets"]["Summary"]["cells"]
+    assert all(cells["K%d" % (i + 20)]["v"] == i for i in range(60))
+
+    # 7. editing a record someone deleted; bringing it back where it was
+    pos = [r["id"] for r in orders()].index(C)
+    whole = next(r for r in orders() if r["id"] == C)
+    http("/api/ops", {"base": 1, "batch": "del", "ops": [{"t": "rdel", "tb": "Orders", "id": C}]}, "Sam")
+    code, x = http("/api/ops", {"base": 1, "batch": "late", "ops": [{"t": "rset", "tb": "Orders", "id": C, "ci": QTY, "v": 5, "was": was(QTY, C)}]}, "Priya")
+    g = x["conflicts"][0]
+    assert g["kind"] == "gone" and g["who"] == "Sam" and g["trash"], g
+    lg = http("/api/log")[1]["items"]
+    assert lg[0]["back"] == g["trash"], "the activity list can offer to bring it back"
+    code, x = http("/api/undelete", {"id": g["trash"]}, "Priya")
+    assert code == 200 and [r["id"] for r in orders()].index(C) == pos and next(r for r in orders() if r["id"] == C) == whole
+    assert http("/api/undelete", {"id": g["trash"]})[0] == 409 and http("/api/undelete", {"id": 99999})[0] == 409 and http("/api/undelete", {"id": "x' OR 1"})[0] == 409
+
+    # 8. nonsense and strangers change nothing
+    full = state()
+    for bad in ([{"t": "rowsdel", "s": "Summary", "r": "zz"}], [{"t": "cell", "s": "Summary", "a": "A1", "v": "half"}, {"t": "rowsins", "s": "Summary", "r": "zz"}], [{"t": "rset", "tb": "Orders", "id": A, "was": {}}]):
+        assert http("/api/ops", {"base": 1, "ops": bad})[0] == 422
+    assert http("/api/ops", {"base": 1, "ops": [{"t": "rdel", "tb": "Orders", "id": A}]}, ctype="text/plain")[0] == 415, "another website can't post changes"
+    assert http("/api/ops", [1])[0] == 400
+    assert state()["state"] == full["state"] and state()["rev"] == full["rev"], "a change that fails halfway is undone completely"
+
+    # 9. copies: look first, put back everything, undo the putting back
+    code, kept = http("/api/backups/make", {}, "Sam")
+    good = state()
+    http("/api/ops", {"base": 1, "batch": "oops", "ops": [{"t": "rdel", "tb": "Orders", "id": r["id"]} for r in orders()[2:]] + [{"t": "rset", "tb": "Orders", "id": A, "ci": QTY, "v": 4321},
+         {"t": "radd", "tb": "Orders", "id": "later", "c": [{"v": 1}]}, {"t": "cell", "s": "Summary", "a": "A1", "v": "broken"}]}, "Sam")
+    broken = state()
+    code, cmp_ = http("/api/backups/compare?id=" + kept["id"])
+    o = next(p for p in cmp_["parts"] if p["part"] == "t:Orders")
+    assert o["back"] == len(orders(good)) - 2 and o["gone"] == 1 and o["changed"] == 1 and o["now"] == 3, o
+    assert next(p for p in cmp_["parts"] if p["part"] == "s:Summary")["cells"] == 1 and state()["rev"] == broken["rev"], "looking changes nothing"
+    # someone saves while she is looking: the restore is refused
+    http("/api/ops", {"base": 1, "batch": "mid", "ops": [{"t": "cell", "s": "Summary", "a": "Z1", "v": "new"}]}, "Sam")
+    assert http("/api/backups/restore", {"id": kept["id"], "parts": "all", "rev": cmp_["rev"]}, "Priya")[0] == 409
+    broken = state()
+    assert http("/api/backups/restore", {"id": kept["id"], "parts": [], "rev": broken["rev"]}, "Priya")[0] == 409, "nothing chosen, nothing done"
+    assert http("/api/backups/restore", {"id": kept["id"], "rev": broken["rev"]}, "Priya")[0] == 409, "everything has to be asked for"
+    code, part = http("/api/backups/restore", {"id": kept["id"], "parts": ["t:Orders"], "rev": broken["rev"]}, "Priya")
+    assert code == 200 and orders(part) == orders(good) and part["state"]["sheets"]["Summary"]["cells"]["A1"]["v"] == "broken", "only the chosen table goes back"
+    code, whole_ = http("/api/backups/restore", {"id": kept["id"], "parts": "all", "rev": part["rev"]}, "Priya")
+    assert code == 200 and whole_["state"] == good["state"] and whole_["rev"] > part["rev"]
+    items = http("/api/backups")[1]["items"]
+    safety = [i for i in items if i["kind"] == "before-restore"]
+    assert safety and part["copy"] in [i["id"] for i in safety]
+    code, undone = http("/api/backups/restore", {"id": part["copy"], "parts": "all", "rev": whole_["rev"]}, "Sam")
+    assert code == 200 and undone["state"] == broken["state"], "the copy made before a restore brings everything back"
+    st = state()
+    assert st["notice"]["who"] == "Sam" and "put back everything" in http("/api/log")[1]["items"][0]["text"], "everyone is told"
+    # someone who was offline during the restore can't overwrite it without seeing it
+    old_qty = cell(A, QTY, undone)
+    http("/api/backups/restore", {"id": kept["id"], "parts": "all", "rev": st["rev"]}, "Priya")
+    code, x = http("/api/ops", {"base": 1, "batch": "stale", "ops": [{"t": "rset", "tb": "Orders", "id": A, "ci": QTY, "v": 1234, "was": {"v": old_qty}}]}, "Sam")
+    assert x.get("conflicts"), "a waiting change meets the restored value"
+
+    # 10. bad copies: a clear answer, nothing changed
+    full = state()
+    day = "state-2026-01-0%d.json"
+    (copies / (day % 1)).write_text('{"sheets": {"Summary": {"ce', encoding="utf-8")
+    (copies / (day % 2)).write_text("[1, 2]", encoding="utf-8")
+    (copies / (day % 3)).write_text(json.dumps(good["state"]), encoding="utf-8")  # the way copies were written before
+    for bad in (day % 1, day % 2, day % 9, "../app.db", "..\\..\\server.py", "", None, 7, "state-2026-01-01.json/../../app.db"):
+        assert http("/api/backups/restore", {"id": bad, "parts": "all", "rev": full["rev"]})[0] == 409, bad
+    assert http("/api/backups/compare?id=..%2Fapp.db")[0] == 409 and state()["state"] == full["state"]
+    code, x = http("/api/backups/restore", {"id": day % 3, "parts": "all", "rev": full["rev"]}, "Sam")
+    assert code == 200 and x["state"]["tables"] == good["state"]["tables"], "copies made by older versions still work"
+
+    # 11. the disk is full: no safety copy means no restore
+    full = state()
+    hidden = copies.with_name("backups-away")
+    copies.rename(hidden)
+    copies.write_text("not a folder")
+    try:
+        assert http("/api/backups/make", {})[0] == 409
+    finally:
+        copies.unlink()
+        hidden.rename(copies)
+    assert state()["state"] == full["state"]
+
+    # 12. who is here, and what they have open
+    http("/api/state?s=Orders&r=" + A, who="Sam")
+    here = http("/api/state?s=Menu", who="Priya")[1]["here"]
+    assert {"id": "csam", "name": "Sam", "s": "Orders", "r": A} in here and any(p["name"] == "Priya" for p in here)
+
+    # 13. a second start on the same folder stops by itself
+    p2 = subprocess.run([sys.executable, "-X", "utf8", "server.py", "--no-browser", "--host", "127.0.0.1", "--port", "0"], cwd=str(folder), capture_output=True, text=True, encoding="utf-8", timeout=15)
+    assert p2.returncode and "already running" in p2.stderr and S["base"] in p2.stderr.replace("localhost", "127.0.0.1"), p2.stderr
+
+    # 14. the program is killed right after a save: it is there after the restart, and nobody has to start over
+    http("/api/ops", {"base": 1, "batch": "last", "ops": [{"t": "cell", "s": "Summary", "a": "Z2", "v": "saved"}]}, "Sam")
+    full = state()
+    stop(hard=True)
+    start()
+    now = state()
+    assert now["state"] == full["state"] and now["rev"] == full["rev"] and now["epoch"] == full["epoch"]
+    assert http("/api/ops", {"base": 1, "batch": "last", "ops": [{"t": "rdel", "tb": "Orders", "id": A}]})[1].get("again"), "batches are remembered over a restart"
+    stop()
+
+    # 15. the first change of a day keeps how the day started, not what came after
+    today = sorted(copies.glob("state-????-??-??.json"))[-1]
+    today.unlink()
+    start()
+    today.unlink()  # a server that ran through midnight
+    before = state()
+    http("/api/ops", {"base": 1, "batch": "dawn", "ops": [{"t": "cell", "s": "Summary", "a": "Z3", "v": "today"}]}, "Sam")
+    assert json.loads(today.read_text(encoding="utf-8"))["state"] == before["state"]
+    stop()
+
+    # 16. a new download whose columns moved: data follows its column names, and a copy is made first
+    src, page = (folder / "server.py").read_text(encoding="utf-8"), (folder / "index.html").read_text(encoding="utf-8")
+    m = re.search(r'(<script id="ss-data" type="application/json">)(.*?)(</script>)', page, re.S)
+    d = json.loads(m.group(2))
+    t = next(t for t in d["bp"]["tables"] if t["name"] == "Orders")
+    t["columns"] = [t["columns"][STATUS]] + [c for i, c in enumerate(t["columns"]) if i != STATUS] + [{"name": "Extra"}]
+    (folder / "index.html").write_text(page[:m.start(2)] + json.dumps(d).replace("<", "\\u003c") + page[m.end(2):], encoding="utf-8")
+    (folder / "server.py").write_text(re.sub(r'"built":"[^"]*"', '"built":"2030-01-01T00:00:00Z"', src), encoding="utf-8")
+    old_rows = json.loads(sqlite3.connect(folder / "data" / "app.db").execute("SELECT v FROM kv WHERE k='state'").fetchone()[0])["tables"]["Orders"]["rows"]
+    start()
+    new_rows = orders()
+    get = lambda c, i: (c[i] or {}).get("v") if i < len(c) else None
+    assert [get(r["c"], 0) for r in new_rows] == [get(r["c"], STATUS) for r in old_rows] and [get(r["c"], 1) for r in new_rows] == [get(r["c"], 0) for r in old_rows]
+    assert any("before-update" in n.name for n in copies.iterdir())
+    code, x = http("/api/backups/restore", {"id": kept["id"], "parts": "all", "rev": state()["rev"]}, "Sam")
+    assert code == 200 and [get(r["c"], 0) for r in orders(x)] == [get(r["c"], STATUS) for r in orders(good)], "an older copy is fitted to the new columns"
+    print("SAFETY OK (conflicts, double sends, numbering, 60 saves at once, deleted rows, restore + undo, damaged copies, second server, hard stop, moved columns)")
+finally:
+    if S["p"].poll() is None:
+        stop()
+    shutil.rmtree(tmp, ignore_errors=True)
