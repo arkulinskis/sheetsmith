@@ -26,8 +26,10 @@
         </div>
         <div class="ui-grid two st-pinport">
           <label class="ui-field"><span>PIN <em>(optional)</em></span><anvil-component type="TextBox" name="pin_box" prop:placeholder="No PIN"></anvil-component></label>
+          <label class="ui-field"><span>Owner code <em>(optional)</em></span><anvil-component type="TextBox" name="owner_box" prop:placeholder="Anyone may restore"></anvil-component></label>
           <label class="ui-field"><span>Port</span><anvil-component type="TextBox" name="port_box" prop:type="number"></anvil-component></label>
         </div>
+        <p class="ui-hint">With a PIN, people type it once per device to open the app. With an owner code, only people who know it can put a backup back.</p>
         <div class="ui-row st-dl">
           <anvil-component type="Button" name="download_button" prop:text="Download the app (.zip)" prop:role='["btn", "btn-primary", "btn-lg", "ic-download"]'></anvil-component>
           <anvil-component type="Button" name="html_button" prop:text="Just index.html" prop:role='["btn", "ic-globe"]'></anvil-component>
@@ -63,7 +65,7 @@
       <p class="st-it-lead">IT often blocks macro workbooks. This app isn't a macro file: hand them this note so they can say yes quickly.</p>
       <ul class="st-it-list">
         <li><b>No internet.</b> The page loads nothing from outside, and <code>server.py</code> makes no outgoing calls.</li>
-        <li><b>One Python file</b>, standard library only. Nothing to install, nothing written outside its folder.</li>
+        <li><b>One Python file</b>, standard library only. Nothing to install, nothing written outside its folder (unless you choose a second folder for backups).</li>
         <li><b>Macros run sandboxed</b> in the browser page, not in Office: no files, other programs or network.</li>
         <li><b>Local network only:</b> one port <code><anvil-component type="Label" name="it_port" prop:role='["t"]'></anvil-component></code>, optional PIN, daily backups that restore from inside the app, a who-changed-what log.</li>
       </ul>

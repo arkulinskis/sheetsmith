@@ -321,6 +321,17 @@ try:
     code, x = http("/api/ops", {"base": 1, "batch": "mac3", "ops": [{"t": "rowsins", "s": "Summary", "r": 1, "n": 1}, {"t": "cell", "s": "Summary", "a": "Z9", "v": 1, "was": {"v": "another place"}}]}, "Sam")
     assert code == 200 and not x.get("conflicts")
 
+    row = orders()[1]
+    seen = [{k: c[k] for k in ("v", "f") if k in c} if c else {} for c in row["c"]]
+    http("/api/ops", {"base": 1, "batch": "ed1", "ops": [{"t": "rset", "tb": "Orders", "id": row["id"], "ci": 2, "v": "Phoned back"}]}, "Sam")
+    code, x = http("/api/ops", {"base": 1, "batch": "ed2", "ops": [{"t": "rdel", "tb": "Orders", "id": row["id"], "was": seen}, {"t": "radd", "tb": "Archive", "id": "arch1", "c": [{"v": 1}]}]}, "Priya")
+    assert x["conflicts"][0]["kind"] == "edited" and x["conflicts"][0]["now"]["v"] == "Phoned back" and x["conflicts"][0]["who"] == "Sam"
+    s = state()["state"]["tables"]
+    assert any(r["id"] == row["id"] for r in s["Orders"]["rows"]) and not any(r["id"] == "arch1" for r in s["Archive"]["rows"]), "all of the step or none of it"
+    seen[2] = {"v": "Phoned back"}
+    code, x = http("/api/ops", {"base": 1, "batch": "ed3", "ops": [{"t": "rdel", "tb": "Orders", "id": row["id"], "was": seen}]}, "Priya")
+    assert not x.get("conflicts") and not any(r["id"] == row["id"] for r in orders())
+
     # 19. eight people hammer five cells with values that are often old: every accepted change was made on the one before it
     import random
     ids, taken, guard = [r["id"] for r in orders()[:5]], [], threading.Lock()
@@ -348,6 +359,29 @@ try:
         assert old == now[rid], "a change was written over without a question"
         now[rid] = val
     assert now == {r["id"]: r["c"][CI]["v"] for r in orders()[:5]} and len(set(t[0] for t in taken)) == len(taken) > 40, len(taken)
+    stop()
+
+    # 20. the owner code: a backup goes back only with it, and neither code can be guessed
+    start("--owner", "7305", "--pin", "4821")
+    assert http("/api/state")[0] == 401
+    req = urllib.request.Request(S["base"] + "/api/login", data=b'{"pin":"4821"}', headers={"Content-Type": "application/json"})
+    cookie = urllib.request.urlopen(req).headers["Set-Cookie"].split(";")[0]
+
+    def back(**extra):
+        req = urllib.request.Request(S["base"] + "/api/backups/restore", data=json.dumps(dict({"id": made, "parts": "all", "rev": 0}, **extra)).encode(),
+                                     headers={"Content-Type": "application/json", "Cookie": cookie})
+        try:
+            return urllib.request.urlopen(req).status, {}
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    assert back()[1]["owner"] is True and back(owner="1111")[1]["owner"] is True
+    assert back(owner="7305")[0] in (200, 409), "the right code gets through"
+    ts = [threading.Thread(target=back, kwargs={"owner": str(n)}) for n in range(12)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    code, x = back(owner="7305")
+    assert code == 403 and "Too many" in x["error"], "guessing is stopped, even with many at once"
     print("SAFETY OK (conflicts, double sends, numbering, 60 saves at once, deleted rows, restore + undo, damaged copies, second server, hard stop, moved columns, second place, macros, %d accepted changes in a row by 8 people)" % len(taken))
 finally:
     if S["p"].poll() is None:

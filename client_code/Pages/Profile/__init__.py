@@ -10,6 +10,7 @@ class Profile(ProfileTemplate):
     def __init__(self, args=(), **properties):
         super().__init__(**properties)
         self._show_me()
+        state.heading(self.name_title, 1)
         self._show_theme()
         self.lifetime_link.visible = lifetime.gate_on()
 

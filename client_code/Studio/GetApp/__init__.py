@@ -33,6 +33,8 @@ class GetApp(GetAppTemplate):
         state.set_control_attr(self.subtitle_box, "maxlength", 80)
         state.set_control_attr(self.pin_box, "maxlength", 12)
         state.set_control_attr(self.pin_box, "inputmode", "numeric")
+        state.set_control_attr(self.owner_box, "maxlength", 12)
+        state.set_control_attr(self.owner_box, "inputmode", "numeric")
         state.set_control_attr(self.port_box, "min", 1024)
         state.set_control_attr(self.port_box, "max", 65535)
         self.colors_panel.add_event_handler("x-color", self._color)
@@ -43,7 +45,7 @@ class GetApp(GetAppTemplate):
         if lifetime.gate_on() and not lifetime.unlocked(was_free=True):
             self.price_hint.text = "Your first workbook is free, complete with macros, the network version and backups. Every other workbook: $%s once. The app runs offline on your network." % lifetime.status()["price"]
         if st.read_only:
-            for c in (self.title_box, self.subtitle_box, self.macros_box, self.events_box, self.readonly_box, self.pin_box, self.port_box):
+            for c in (self.title_box, self.subtitle_box, self.macros_box, self.events_box, self.readonly_box, self.pin_box, self.owner_box, self.port_box):
                 c.enabled = False
             self.dom_nodes["color_pick"].disabled = True
 
@@ -60,6 +62,7 @@ class GetApp(GetAppTemplate):
         self.no_tables.visible = not v["tables"]
         self.macros_box.checked, self.events_box.checked, self.readonly_box.checked = v["macros"], v["events"], v["readOnly"]
         self.pin_box.text = v["pin"]
+        self.owner_box.text = v["owner"]
         self.port_box.text = str(v["port"])
         self._steps()
 
@@ -115,6 +118,11 @@ class GetApp(GetAppTemplate):
     @handle("pin_box", "change")
     def pin_box_change(self, **event_args):
         studio.cur().settings["pin"] = re.sub(r"\D", "", self.pin_box.text or "")[:12]
+        self._changed()
+
+    @handle("owner_box", "change")
+    def owner_box_change(self, **event_args):
+        studio.cur().settings["owner"] = re.sub(r"\D", "", self.owner_box.text or "")[:12]
         self._changed()
 
     @handle("port_box", "lost_focus")

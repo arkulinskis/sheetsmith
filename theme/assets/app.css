@@ -724,6 +724,12 @@ html.ui-modal-open { overflow: hidden; }
 }
 @media (max-width: 480px) { .st-files li { flex-wrap: wrap; } .st-files li span { margin-left: 0; } }
 
+/* Get the app: three open parts instead of three cards */
+.st-get { gap: 48px clamp(32px, 5vw, 72px); }
+.st-get > .ui-card { background: none; border: 0; box-shadow: none; padding: 0; }
+.st-get > .st-it { border-top: 2px solid var(--c-brand); border-radius: 0; padding-top: 28px; }
+.st-pinport.ui-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+
 /* the folding workbook (Components/SheetFold), the report (Components/ReportView) and the pages that show them */
 .sf-stage { height: clamp(360px, 36vw, 480px); }
 .sf-still { display: grid; place-items: center; } .sf-still svg { width: min(92%, 620px); height: auto; }

@@ -1304,7 +1304,8 @@
       }
       case 'rdel': {
         var t3 = tables[op.tb]; if (!t3) return false;
-        var n0 = t3.rows.length;
+        var n0 = t3.rows.length, dead = t3.rows.find(function (r) { return r.id === op.id; });
+        if (dead && !('was' in op)) op.was = dead.c.map(function (x) { var o = {}; if (x && x.v != null) o.v = x.v; if (x && x.f) o.f = x.f; return o; });
         t3.rows = t3.rows.filter(function (r) { return r.id !== op.id; });
         return t3.rows.length !== n0;
       }

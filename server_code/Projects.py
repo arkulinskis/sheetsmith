@@ -172,8 +172,9 @@ def _clean_settings(settings):
     if len(text) > MAX_SETTINGS:
         return None, "Those settings are too big to save."
     clean = json.loads(text)
-    if "pin" in clean:
-        clean["pin"] = re.sub(r"\D", "", str(clean["pin"] or ""))[:12]
+    for key in ("pin", "owner"):
+        if key in clean:
+            clean[key] = re.sub(r"\D", "", str(clean[key] or ""))[:12]
     if "port" in clean:
         try:
             p = int(clean["port"])

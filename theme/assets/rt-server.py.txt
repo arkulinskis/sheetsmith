@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 from xml.sax.saxutils import escape
 
-CONFIG = {}  # filled in by Sheetsmith: title, port, pin, built
+CONFIG = {}  # filled in by Sheetsmith: title, port, pin, owner, built
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, "data")
 DB_PATH = os.path.join(DATA_DIR, "app.db")
@@ -678,6 +678,18 @@ class Store(object):
                                 "trash": t[0] if t else None, "row": row_label(json.loads(t[3]), op.get("tb")) if t else ""})
                     continue
                 now = row["c"][op["ci"]] if op["ci"] < len(row["c"]) else None
+            elif op.get("t") == "rdel" and isinstance(op["was"], list) and (op.get("tb"), op.get("id")) not in fresh:
+                tb = self.state.get("tables", {}).get(op.get("tb"))
+                row = next((r for r in tb["rows"] if r["id"] == op.get("id")), None) if tb else None
+                if row is None or any(o.get("t") == "rset" and o.get("id") == op.get("id") and o.get("tb") == op.get("tb") for o in ops[:i]):
+                    continue  # already gone, or this batch wrote to it first (those writes are compared above)
+                old, cells = op["was"], row["c"]
+                ci = next((k for k in range(max(len(old), len(cells))) if not same_value(cells[k] if k < len(cells) else None, old[k] if k < len(old) else None)), -1)
+                if ci >= 0:  # someone worked on the row that is about to be deleted
+                    now = cells[ci] if ci < len(cells) else None
+                    out.append(dict({"i": i, "kind": "edited", "tb": op["tb"], "id": op["id"], "ci": ci, "row": row_label(row, op["tb"]),
+                                     "now": {k: now[k] for k in ("v", "f") if k in now} if isinstance(now, dict) else {}}, **self.last_change(dict(op, t="rset", ci=ci))))
+                continue
             elif op.get("t") == "cell" and op.get("s") in self.state["sheets"]:
                 now = self.state["sheets"][op["s"]]["cells"].get(op.get("a"))
             else:
@@ -1020,6 +1032,26 @@ class App(object):
     data = {}
     store = None
     pin = ""
+    owner = ""  # the owner code: asked before a backup is put back
+    wrong = {}  # address -> times of wrong codes
+
+
+def right_code(address, given, code):
+    """Is this the code? True or False, or None after 10 wrong ones in 5 minutes from one address: guessing takes for ever."""
+    now = time.time()
+    with LOCK:
+        tries = App.wrong[address] = [t for t in App.wrong.get(address, []) if now - t < 300]
+        if len(tries) >= 10:
+            return None
+        if hmac.compare_digest(str(given or "").encode(), code.encode()):
+            App.wrong.pop(address, None)
+            return True
+        tries.append(now)
+    time.sleep(0.6)
+    return False
+
+
+TOO_MANY = "Too many wrong codes from this device. Wait 5 minutes and try again."
 
 
 def auth_token():
@@ -1142,16 +1174,20 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send(400, {"error": "bad request"})
         if path == "/api/login":
-            if App.pin and hmac.compare_digest(str(body.get("pin") or ""), App.pin):
+            ok = App.pin and right_code(self.client_address[0], body.get("pin"), App.pin)
+            if ok:
                 return self.send(200, {"ok": True}, extra={"Set-Cookie": "ss_auth=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000" % auth_token()})
-            time.sleep(0.6)
-            return self.send(403, {"ok": False})
+            return self.send(429, {"error": TOO_MANY}) if ok is None else self.send(403, {"ok": False})
         if not self.authed():
             return self.send(401, {"error": "pin"})
         if path not in ("/api/ops", "/api/backups/make", "/api/backups/restore", "/api/undelete"):
             return self.send(404, {"error": "not found"})
         if App.data.get("app", {}).get("readOnly"):
             return self.send(403, {"error": "This app is view only."})
+        if path == "/api/backups/restore" and App.owner:
+            ok = right_code(self.client_address[0], body["owner"], App.owner) if body.get("owner") else False
+            if not ok:
+                return self.send(403, {"owner": True, "error": TOO_MANY if ok is None else "That isn't the owner code." if body.get("owner") else "Only the owner can put a backup back."})
         with LOCK:
             st, who = App.store, self.who()
             try:
@@ -1210,12 +1246,14 @@ def main():
     ap.add_argument("--port", type=int, default=int(CONFIG.get("port") or 8080))
     ap.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = every network on this computer; 127.0.0.1 = this computer only")
     ap.add_argument("--pin", default=None, help="ask for this PIN before opening the app")
+    ap.add_argument("--owner", default=None, metavar="CODE", help="ask for this code before a backup is put back")
     ap.add_argument("--reset", action="store_true", help="throw away the data and start again from the workbook's data")
     ap.add_argument("--second-copy", default="", metavar="FOLDER", help="also keep every backup in this folder, best on another disk")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
     App.html, App.data = read_app()
     App.pin = args.pin if args.pin is not None else str(CONFIG.get("pin") or "")
+    App.owner = args.owner if args.owner is not None else str(CONFIG.get("owner") or "")
     lock = only_one()  # held until the program ends
     title = App.data.get("app", {}).get("title") or CONFIG.get("title") or "Sheetsmith app"
     if args.reset:

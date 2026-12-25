@@ -45,6 +45,7 @@ YOUR DATA
 OPTIONS
   python server.py --port 9000      use another port
   python server.py --pin 4821       ask for a PIN before opening the app{{PIN_NOTE}}
+  python server.py --owner 7305     ask for this code before a backup is put back
   python server.py --second-copy E:\Backups    keep every backup in that folder too (instead of second-copy.txt)
   python server.py --no-browser     don't open a browser on this computer when it starts
 

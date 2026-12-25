@@ -166,8 +166,8 @@
     st = st || {};
     return Promise.all([SS.runtime(), SS.html(bp, st, null)]).then(function (x) {
       var R = x[0], html = x[1], app = SS.merge(bp, st), port = st.port || 8080, pin = st.pin || '';
-      var cfg = { title: app.title, port: port, pin: pin, built: new Date().toISOString() };
-      var server = R['rt-server.py.txt'].replace('CONFIG = {}  # filled in by Sheetsmith: title, port, pin, built', 'CONFIG = ' + JSON.stringify(cfg) + '  # made by Sheetsmith; --port / --pin override these');
+      var cfg = { title: app.title, port: port, pin: pin, owner: st.owner || '', built: new Date().toISOString() };
+      var server = R['rt-server.py.txt'].replace('CONFIG = {}  # filled in by Sheetsmith: title, port, pin, owner, built', 'CONFIG = ' + JSON.stringify(cfg) + '  # made by Sheetsmith; --port / --pin / --owner override these');
       var fill = function (t) {
         return t.split('{{TITLE}}').join(app.title).split('{{FILE}}').join((bp.file && bp.file.name) || 'a workbook').split('{{DATE}}').join(new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }))
           .split('{{PORT}}').join(String(port)).split('{{PIN_NOTE}}').join(pin ? '\n                                    (this app already asks for the PIN ' + pin + ')' : '').split('{{REPORT}}').join(SS.report(bp, st));
@@ -467,7 +467,7 @@
     var colors = [bp.app.color.toUpperCase()].concat(SS.COLORS.filter(function (c) { return c !== bp.app.color.toUpperCase(); })).slice(0, 9);
     return { title: title, subtitle: st.subtitle || '', fileName: (bp.file && bp.file.name) || 'your workbook', color: cur,
       colors: colors.map(function (c, i) { return { color: c, on: c === cur, label: i === 0 ? 'The workbook\'s colour' : c }; }),
-      tables: tables, macros: st.macros !== false, events: st.events !== false, readOnly: !!st.readOnly, pin: st.pin || '', port: st.port || 8080, slug: SS.slug(title) };
+      tables: tables, macros: st.macros !== false, events: st.events !== false, readOnly: !!st.readOnly, pin: st.pin || '', owner: st.owner || '', port: st.port || 8080, slug: SS.slug(title) };
   };
 
   /* The download: the zip (or just index.html). Resolves to the file name; Python shows the toast. */

@@ -189,7 +189,7 @@
     return fetch(path, opts).then(function (r) {
       if (r.status === 401) { var e = new Error('pin'); e.pin = true; throw e; }
       if (r.ok) return r.json();
-      return r.json().then(null, function () { return {}; }).then(function (d) { var x = new Error(d.error || 'Server said ' + r.status); x.status = r.status; throw x; });
+      return r.json().then(null, function () { return {}; }).then(function (d) { var x = new Error(d.error || 'Server said ' + r.status); x.status = r.status; x.owner = d.owner; throw x; });
     });
   };
   ServerStore.prototype.keep = function () {
@@ -390,6 +390,18 @@
         busy(bb, store.api('api/undelete', { id: gone.trash }).then(function (r) { store.rev = r.rev; remote(r.state); put(); }, function (e) {
           if (wb.rows(wb.tableByName(gone.tb)).some(function (r) { return r.id === gone.id; })) put(); else toast(e.status ? e.message : 'The server can\'t be reached right now. Try again in a moment.', 'bad');
         }));
+      });
+      return;
+    }
+    var hot = b.conflicts.filter(function (c) { return c.kind === 'edited'; });
+    if (hot.length) {
+      var h = modal('<h2 tabindex="-1" autofocus>' + esc((hot[0].who || 'Someone') + ' just changed ' + (hot.length === 1 ? 'a row' : hot.length + ' rows') + ' you are deleting') + '</h2><div class="mine-list">' +
+        hot.slice(0, 8).map(function (c) { return '<div><b>' + esc(c.row) + '</b><br>' + esc(opPlace(c).label) + ' is now ' + esc(opShow(c, c.now)) + '<span class="muted">' + esc(when(c)) + '</span></div>'; }).join('') + (hot.length > 8 ? '<div>and ' + (hot.length - 8) + ' more</div>' : '') + '</div>' +
+        '<p class="muted">' + (b.ops.length > hot.length ? 'This was one step with ' + plural(b.ops.length, 'change') + ', so it happens as a whole or not at all.' : 'Deleted rows can be brought back from Backups.') + '</p>' +
+        '<div class="foot"><button class="btn" data-any>Delete anyway</button><button class="btn primary" data-keep>Keep ' + (hot.length === 1 ? 'the row' : 'the rows') + '</button></div>', { noClose: true });
+      h.el.querySelector('[data-keep]').addEventListener('click', function () { h.close(); finish([]); toast('Nothing was deleted'); });
+      h.el.querySelector('[data-any]').addEventListener('click', function () {
+        h.close(); finish(b.ops.map(function (o) { var n = clone(o); if (n.t === 'rdel') delete n.was; return n; }));
       });
       return;
     }
@@ -1249,6 +1261,15 @@
       store.rev = r.rev; remote(r.state); toast('It is back in ' + r.tb, 'good'); renderScreen();
     }, function (e) { toast(e.status ? e.message : 'The server can\'t be reached right now.', 'bad'); renderScreen(); }));
   }
+  /* The owner code, when the app was made with one. Resolves to what was typed, or '' when they stop. */
+  function askOwner(problem) {
+    return new Promise(function (resolve) {
+      var typed = '', m = modal('<h2>Only the owner can put a backup back</h2><form data-own><label class="field"><span>Owner code</span><input type="password" inputmode="numeric" autocomplete="off" name="v" autofocus></label>' +
+        (problem ? '<p class="note bad" role="alert">' + icon('warn') + esc(problem) + '</p>' : '<p class="small muted">It was chosen when this app was made. Whoever set the app up knows it.</p>') +
+        '<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Put it back</button></div></form>', { onclose: function () { resolve(typed); } });
+      m.el.querySelector('form').addEventListener('submit', function (e) { e.preventDefault(); typed = m.el.querySelector('[name=v]').value.trim(); if (typed) m.close(); });
+    });
+  }
   function copyDialog(id, title) {
     var m = modal('<h2>' + esc(title) + '</h2><div data-cmp><p class="muted">Comparing it with how things are now…</p></div>', { wide: true }), box = m.el.querySelector('[data-cmp]'), rev = 0;
     var say = function (p) {
@@ -1271,12 +1292,16 @@
         var boxes = [].slice.call(box.querySelectorAll('[data-part]')), chosen = function () { return boxes.filter(function (b) { return b.checked; }); };
         var label = function () { var n = chosen().length; put.textContent = n === boxes.length ? 'Put all of this back' : n ? 'Put back ' + chosen().map(function (b) { return b.getAttribute('data-part').slice(2); }).join(', ') : 'Choose what to put back'; put.disabled = !n; };
         boxes.forEach(function (b) { b.addEventListener('change', label); }); label();
-        put.addEventListener('click', function () {
+        var code = '', send = function () {
           var parts = chosen().map(function (b) { return b.getAttribute('data-part'); });
-          busy(put, store.flush().then(function () { return store.api('api/backups/restore', { id: id, parts: parts.length === boxes.length ? 'all' : parts, rev: rev }); }).then(function (r) {
+          busy(put, store.flush().then(function () { return store.api('api/backups/restore', { id: id, parts: parts.length === boxes.length ? 'all' : parts, rev: rev, owner: code }); }).then(function (r) {
             m.close(); store.rev = store.noticeSeen = r.rev; remote(r.state); toast('Done. The way it was before is kept as a copy too.', 'good'); if (current === 'backups') renderScreen();
-          }, function (e) { toast(e.status ? e.message : 'The server can\'t be reached, so nothing was changed.', 'bad'); if (e.status) draw(); }));
-        });
+          }, function (e) {
+            if (e.owner) { askOwner(code ? e.message : '').then(function (c) { if (c) { code = c; send(); } }); return; }
+            toast(e.status ? e.message : 'The server can\'t be reached, so nothing was changed.', 'bad'); if (e.status) draw();
+          }));
+        };
+        put.addEventListener('click', function () { send(); });
       }, function (e) { box.innerHTML = '<p>' + esc(e.status ? e.message : 'The server can\'t be reached right now.') + '</p><div class="foot"><button class="btn primary" data-close>Close</button></div>'; });
     };
     draw();
@@ -1417,7 +1442,7 @@
     root.querySelector('[data-pin]').addEventListener('submit', function (e) {
       e.preventDefault();
       fetch('api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: root.querySelector('[name=pin]').value }), credentials: 'same-origin' })
-        .then(function (r) { if (r.ok) start(); else pinScreen('That PIN isn\'t right.'); }, function () { pinScreen('Can\'t reach the server.'); });
+        .then(function (r) { if (r.ok) start(); else pinScreen(r.status === 429 ? 'Too many wrong PINs from this device. Wait 5 minutes and try again.' : 'That PIN isn\'t right.'); }, function () { pinScreen('Can\'t reach the server.'); });
     });
   }
   function boot(state) {
