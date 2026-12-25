@@ -281,3 +281,4 @@ button.pill:hover { color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 @media print { .side, .top, .tabs, .toolbar, .actions, .banner { display: none !important; } .app { display: block; } .tablewrap, .sheetwrap { max-height: none; overflow: visible; } }
 .second { margin-top: 16px; color: var(--muted); } .second summary { cursor: pointer; min-height: 32px; } .second p { margin: 6px 0 0; max-width: 60ch; }
+.morerows { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 14px 2px; color: var(--muted); }

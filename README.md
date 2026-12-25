@@ -49,7 +49,8 @@ light/dark, add-to-home-screen. Modes: `server` (shared via server.py), `local` 
 **server.py (stdlib only, Python 3.8+):** serves the app on the LAN and prints the address, SQLite storage
 (`data/app.db`), sync by revision (polling), activity log with names, old -> new values and the row each change touched
 (`/api/log?tb=&id=&who=&q=`, `/api/log.csv`; older data.db files get the new columns on start), daily backups (30 kept) that restore from the app's Backups page (all or one table, "before restore" copy first), conflicts
-asked per field (`was` in each op), idempotent batches, presence ("who's here"), deleted rows brought back, one server per folder, `--pin`, `--port`,
+asked per field (`was` in each op), idempotent batches, presence ("who's here"), deleted rows brought back, one server per folder,
+an optional second folder for every copy (`second-copy.txt` or `--second-copy`), an optional owner code for restores (`--owner`), `--pin`, `--port`,
 `--reset`, Excel export with real tables and formulas (checked in real Excel), manifest + icon for phones.
 
 **Price:** one own workbook is free and complete; lifetime access ($199 once, `lifetime_config.py`) removes the limit

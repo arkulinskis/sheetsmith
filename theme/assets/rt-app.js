@@ -607,6 +607,7 @@
   }
 
   /* ------------------------------------------------------------------------------------ table screens */
+  var PART = 200;
   function tableScreen(view, sc) {
     var t = wb.tableByName(sc.table);
     if (!t) { view.innerHTML = head(sc) + '<div class="empty">' + icon('warn') + '<h3>Table not found</h3></div>'; return; }
@@ -632,7 +633,9 @@
       var j = st.sort.j, dir = st.sort.dir;
       list.sort(function (a, b) { return SE.compare(a.vals[j].v, b.vals[j].v) * dir; });
     }
-    var total = rows.length;
+    // long lists are drawn in parts: 3,000 rows at once held the page up for over a second after every change
+    st.max = st.max || PART;
+    var total = rows.length, page = list.length <= st.max ? list : st.tail ? list.slice(-st.max) : list.slice(0, st.max);
     var addLabel = 'Add ' + singular(sc.label).toLowerCase();
     var html = head(sc, total + ' ' + (total === 1 ? 'row' : 'rows') + (list.length !== total ? ' · showing ' + list.length : ''), (APP.readOnly ? '' : '<button class="btn" data-paste title="Copy rows in Excel and paste them here">' + icon('paste') + 'Paste rows</button><button class="btn primary" data-new>' + icon('plus') + esc(addLabel) + '</button>'));
     html += '<div class="toolbar"><label class="search">' + icon('search') + '<input type="search" data-q placeholder="Search ' + esc(sc.label.toLowerCase()) + '" value="' + esc(st.q) + '" aria-label="Search"></label>';
@@ -652,7 +655,7 @@
       var on = st.sort && st.sort.j === c.j;
       return '<th data-sort="' + c.j + '" class="' + (isNumType(c.type) || (c.type === 'formula' && c.show === 'money') ? 'num' : '') + '">' + esc(c.label || c.name) + (on ? icon(st.sort.dir > 0 ? 'up' : 'dn') : '') + '</th>';
     }).join('') + '</tr></thead><tbody>';
-    html += list.map(function (x) {
+    html += page.map(function (x) {
       return '<tr data-row="' + esc(x.id) + '" class="' + (selection && selection.id === x.id ? 'sel' : '') + '">' + shown.map(function (c) {
         var cell = x.vals[c.j], cf = wb.cfAt(t.sheet, x.r, t._c1 + c.j), num = typeof cell.v === 'number' && c.type !== 'bool';
         var content = esc(cell.s);
@@ -669,7 +672,7 @@
     html += '</table></div>';
     // phone cards
     var keyCols = shown.filter(function (c) { return c !== titleCol && c !== subCol && c !== statusCol; }).slice(0, 3);
-    html += '<div class="cards">' + list.map(function (x) {
+    html += '<div class="cards">' + page.map(function (x) {
       var cf = wb.cfAt(t.sheet, x.r, t._c1 + (statusCol || titleCol).j), stv = statusCol ? x.vals[statusCol.j].s : '';
       var rowcf = wb.cfAt(t.sheet, x.r, t._c1 + titleCol.j);
       return '<div class="rcard" data-row="' + esc(x.id) + '" style="border-left-color:' + ((rowcf && rowcf.fill) || (cf && cf.fill) || 'var(--line)') + '">' +
@@ -677,6 +680,10 @@
         (subCol && x.vals[subCol.j].s ? '<p>' + esc(x.vals[subCol.j].s) + '</p>' : '') +
         (keyCols.length ? '<dl>' + keyCols.map(function (c) { return '<div><dt>' + esc(c.label || c.name) + '</dt><dd>' + esc(x.vals[c.j].s || '–') + '</dd></div>'; }).join('') + '</dl>' : '') + '</div>';
     }).join('') + '</div>';
+    if (page.length < list.length) {
+      html += '<div class="morerows"><span>Showing the ' + (st.tail ? 'last ' : 'first ') + page.length.toLocaleString() + ' of ' + list.length.toLocaleString() + '. Search and totals use all of them.</span>' +
+        '<button class="btn sm" data-part="more">Show ' + Math.min(500, list.length - page.length) + ' more</button><button class="btn sm" data-part="' + (st.tail ? 'first' : 'last') + '">' + (st.tail ? 'Go to the first rows' : 'Go to the last rows') + '</button></div>';
+    }
     view.innerHTML = html;
   }
 
@@ -846,6 +853,7 @@
       });
       var finish = function () {
         var rowNow = wb.rows(t)[rr - t._d1];
+        if (isNew && ui[sc.id]) ui[sc.id].tail = true;  // in a long list the new row is at the end: show that end
         var sent = store.send(ops);
         m.close();
         if (rowNow) selection = { sheet: t.sheet, r1: rr, c1: t._c1, r2: rr, c2: t._c2, id: rowNow.id };
@@ -1386,7 +1394,7 @@
       var row = el.closest('[data-row]');
       if (row && current && current.kind === 'table' && !el.closest('.modal')) { openRecord(current, row.getAttribute('data-row')); return; }
       var srt = el.closest('[data-sort]');
-      if (srt && current) { var st = ui[current.id], j = +srt.getAttribute('data-sort'); st.sort = st.sort && st.sort.j === j ? (st.sort.dir > 0 ? { j: j, dir: -1 } : null) : { j: j, dir: 1 }; renderScreen(); return; }
+      if (srt && current) { var st = ui[current.id]; st.tail = false; var j = +srt.getAttribute('data-sort'); st.sort = st.sort && st.sort.j === j ? (st.sort.dir > 0 ? { j: j, dir: -1 } : null) : { j: j, dir: 1 }; renderScreen(); return; }
       var chip = el.closest('[data-status]');
       if (chip && current) { ui[current.id].status = chip.getAttribute('data-status'); renderScreen(); return; }
       if (el.closest('[data-export]')) { exportMenu(); return; }
@@ -1403,6 +1411,8 @@
         var t = document.documentElement.getAttribute('data-theme'), dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
         document.documentElement.setAttribute('data-theme', dark ? 'light' : 'dark'); store_set('theme', dark ? 'light' : 'dark'); return;
       }
+      var part = el.closest('.morerows [data-part]');
+      if (part && current) { var pu = ui[current.id], pk = part.getAttribute('data-part'); if (pk === 'more') pu.max += 500; else { pu.tail = pk === 'last'; pu.max = PART; window.scrollTo(0, 0); } renderScreen(); return; }
       if (el.closest('[data-morerows]') && current) { ui[current.id].rows += 300; renderScreen(); return; }
       var td = el.closest('table.sheet td[data-r]');
       if (td && current && current.kind === 'grid' && !td.querySelector('input')) gridSelect(root.querySelector('[data-view]'), current, +td.getAttribute('data-r'), +td.getAttribute('data-c'));

@@ -456,8 +456,8 @@ native_deps:
     <script src="_/theme/rt-vba.js?v=86402202e4"></script>
     <script src="_/theme/ss-builder.js?v=8742c7ca59"></script>
     <!-- the generated app's files (ss-builder.js fetches them for the download; tools/assets.py keeps the ?v= current) -->
-    <meta name="ss-asset" content="_/theme/rt-app.js?v=13cfdc40fb">
-    <meta name="ss-asset" content="_/theme/rt-app.css?v=750ffd2f10">
+    <meta name="ss-asset" content="_/theme/rt-app.js?v=1b8d920000">
+    <meta name="ss-asset" content="_/theme/rt-app.css?v=148dd54706">
     <meta name="ss-asset" content="_/theme/rt-server.py.txt?v=086ead8373">
     <meta name="ss-asset" content="_/theme/rt-readme.txt?v=5284c36bf1">
     <meta name="ss-asset" content="_/theme/rt-start.bat.txt?v=11fe43baa1">

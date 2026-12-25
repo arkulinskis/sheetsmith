@@ -161,3 +161,5 @@ Sign-up keeps the tick box (`legal.consent_field()` in Pages/Auth). Feedback = P
   hard kills and moved columns. Run it after any change to rt-server.py.txt or the store in rt-app.js.
 - `settings.appId` names the app's data in a browser. Never derive it again from a title or file once it is set; copies drop it.
 - The one-free-workbook limit lives in `Projects._room`; replies with `locked: True` go through `ss.keep_reply`.
+- Macros and events: `applyOp` notes `was` itself, so their writes are compared too; run them through `during()` so news from others waits.
+- Table screens draw 200 rows at a time (`PART`); anything that must reach every row uses `list`, not `page`.
