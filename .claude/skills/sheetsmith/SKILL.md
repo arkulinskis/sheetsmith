@@ -153,3 +153,11 @@ Sign-up keeps the tick box (`legal.consent_field()` in Pages/Auth). Feedback = P
 - Client and server modules share ONE Python package: a server module can't have the same name as a client
   package or module (server `Items.py` + client `Items/` = "Cannot resolve imported module"). The template's example
   server module is `ExampleItems.py` for that reason.
+
+## Data safety in the generated app (rt-server.py.txt, rt-app.js)
+
+- Every op carries `was` (what the sender saw); `Store.conflicts()` refuses the batch and the app asks. New op types need a `was` check too.
+- `python -I tools/testing/test_safety.py` runs the real server.py through conflicts, double sends, restores, damaged copies,
+  hard kills and moved columns. Run it after any change to rt-server.py.txt or the store in rt-app.js.
+- `settings.appId` names the app's data in a browser. Never derive it again from a title or file once it is set; copies drop it.
+- The one-free-workbook limit lives in `Projects._room`; replies with `locked: True` go through `ss.keep_reply`.

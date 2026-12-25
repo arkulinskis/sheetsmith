@@ -725,7 +725,7 @@ html.ui-modal-open { overflow: hidden; }
 @media (max-width: 480px) { .st-files li { flex-wrap: wrap; } .st-files li span { margin-left: 0; } }
 
 /* the folding workbook (Components/SheetFold), the report (Components/ReportView) and the pages that show them */
-.sf-stage { height: clamp(380px, 46vw, 580px); }
+.sf-stage { height: clamp(360px, 36vw, 480px); }
 .sf-still { display: grid; place-items: center; } .sf-still svg { width: min(92%, 620px); height: auto; }
 .sf-bar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
 .sf-chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -750,8 +750,8 @@ html.ui-modal-open { overflow: hidden; }
 .rp-gone { padding: 24px 0 60px; } .rp-gone .ui-btn { margin-top: 18px; }
 .hm-offer { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; justify-content: space-between; padding: 18px 0 0; }
 .dlg-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-.lp-fold { padding: clamp(28px, 4vw, 52px) 0 clamp(36px, 5vw, 64px); }
-.lp-side { max-width: 640px; margin: 0 0 24px; } .lp-side p { color: var(--c-muted); font-size: 1.06rem; margin: 0; }
+.lp-fold { padding: 12px 0 clamp(36px, 5vw, 64px); }
+.lp-side { max-width: 640px; margin: 0 0 12px; } .lp-side p { color: var(--c-muted); font-size: 1.06rem; margin: 0; }
 .lp-safe.nd-split { grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); }
 .lp-safe-lead { font-size: 1.1rem; color: var(--c-muted); }
 .ui .lp-safe h3 { margin: 0 0 4px; font-size: 1.08rem; } .lp-safe .nd-rows p { margin: 0; }

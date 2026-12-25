@@ -20,7 +20,10 @@ scripts, README). Everyone on the same Wi-Fi then shares the app and its data. B
 **For members:**
 - **Projects** (`#home`): drop a workbook to upload it, your projects as cards, examples. Up to 60 projects of 12 MB.
 - **Studio** (`#project/<id>/<tab>`):
-  - *Overview:* counts (sheets, tables, formulas and % supported, rules, macros that run), the app's screens, notes.
+  - *Overview:* "Will my workbook convert?" (`SS.verdictView`): the answer, counts, the workbook folding into its app in 3D
+    (`Components/SheetFold`, `theme/assets/ss-nd.js`), what to check, the screens. **Share this report** makes a public
+    `#report/<token>` link (`Reports.py`: counts and names, never values; names can be left out; can be stopped).
+  - *More, Use a newer version of the workbook:* same project, settings kept, `settings.appId` pinned (`replace_workbook`).
   - *Screens:* rename, reorder, re-icon, hide screens; per column: label, type (text, money, date, choice…), show/hide;
     card title and status-chip columns.
   - *Rules:* data validation in plain words, conditional formats with swatches, functions used (supported or not), names.
@@ -45,8 +48,12 @@ light/dark, add-to-home-screen. Modes: `server` (shared via server.py), `local` 
 
 **server.py (stdlib only, Python 3.8+):** serves the app on the LAN and prints the address, SQLite storage
 (`data/app.db`), sync by revision (polling), activity log with names, old -> new values and the row each change touched
-(`/api/log?tb=&id=&who=&q=`, `/api/log.csv`; older data.db files get the new columns on start), daily backups (30 kept), `--pin`, `--port`,
+(`/api/log?tb=&id=&who=&q=`, `/api/log.csv`; older data.db files get the new columns on start), daily backups (30 kept) that restore from the app's Backups page (all or one table, "before restore" copy first), conflicts
+asked per field (`was` in each op), idempotent batches, presence ("who's here"), deleted rows brought back, one server per folder, `--pin`, `--port`,
 `--reset`, Excel export with real tables and formulas (checked in real Excel), manifest + icon for phones.
+
+**Price:** one own workbook is free and complete; lifetime access ($199 once, `lifetime_config.py`) removes the limit
+(`Projects._room`). Copies of examples don't count; a deleted project that was downloaded still counts. Off until a Stripe key is set.
 
 **For admins** (`#admin`; your admin email (App Secret `admin_emails`) becomes an admin on first sign-in): overview (people, projects,
 downloads), **Projects** (all projects, search, delete), feedback inbox, users, demo data (the examples).

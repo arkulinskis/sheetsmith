@@ -9,6 +9,7 @@
           <a href="#guide/formulas" data-sec="formulas">Formulas</a>
           <a href="#guide/vba" data-sec="vba">VBA macros</a>
           <a href="#guide/network" data-sec="network">Run it on a network</a>
+          <a href="#guide/safe" data-sec="safe">Keeping data safe</a>
           <a href="#guide/limits" data-sec="limits">Limits &amp; privacy</a>
         </nav>
         <div>
@@ -87,8 +88,21 @@
 python3 server.py --pin 4821     ask for a PIN first
 python3 server.py --reset        start over with the workbook's data (keeps a backup)</div>
             <p><b>It doesn't open on my phone.</b> Check the phone is on the same Wi-Fi (not mobile data or a guest network), and that the computer's firewall lets Python accept connections on private networks (Windows asks the first time). Office networks sometimes block devices from talking to each other; ask whoever runs the network.</p>
-            <p><b>Updating the app.</b> Change it in Sheetsmith, download again, and replace <code>index.html</code> and <code>server.py</code>. Keep the <code>data</code> folder: your data stays. New tables are added; existing rows are kept.</p>
+            <p><b>Updating the app.</b> Change it in Sheetsmith, download again, and replace <code>index.html</code> and <code>server.py</code>. Keep the <code>data</code> folder: your data stays. New tables are added; existing rows are kept, also when columns moved. A copy named "before update" is made first. When the workbook itself changed in Excel, open your project, choose More, then <b>Use a newer version of the workbook</b>.</p>
             <p><b>Keeping it running.</b> Leave the window open, or start it when the computer starts (Task Scheduler on Windows, a login item on Mac, a systemd service or cron <code>@reboot</code> on Linux).</p>
+          </section>
+
+          <section id="gd-safe">
+            <h2><i class="ic ic-database"></i>Keeping data safe</h2>
+            <ul>
+              <li><b>Two people, one row.</b> Changes to different fields are both kept. If two people change the same field, the second one sees both versions and chooses, field by field.</li>
+              <li><b>Who's here.</b> Faces at the top of the app show who has it open, and a row says who else is looking at it.</li>
+              <li><b>Backups.</b> The app copies its data before the first change of each day and keeps 30 days. Open <b>Backups</b> in the app to compare a copy with now and restore all of it or one table. A copy of today is made before every restore, so a restore can be undone.</li>
+              <li><b>Deleted rows.</b> <b>Activity</b> lists them with a "Bring back" button.</li>
+              <li><b>No connection.</b> Changes wait on the phone or laptop, also when the page is closed, and are sent once when the server answers again.</li>
+              <li><b>One more copy.</b> Backups sit in the <code>data</code> folder on the same computer. Copy that folder to another disk now and then: it is the only protection against a broken disk.</li>
+            </ul>
+            <p class="muted">Apps downloaded before December 2026 get all this once you download them again and replace <code>index.html</code> and <code>server.py</code>.</p>
           </section>
 
           <section id="gd-limits">
@@ -97,6 +111,7 @@ python3 server.py --reset        start over with the workbook's data (keeps a ba
               <li>Workbooks up to 12 MB; up to 3,000 rows and 100 columns per sheet, and 40,000 cells in all, are read.</li>
               <li>Old .xls files: open them in Excel and save as .xlsm first.</li>
               <li>Trying Sheetsmith without an account: the workbook is read and set aside, nothing is kept. Saved projects keep the workbook in your account until you delete them.</li>
+              <li>A shared report (Overview, <b>Share this report</b>) shows counts and names to anyone with its link, never cell values. You can leave the names out, and stop sharing at any time.</li>
               <li>The app you download is yours: it runs on your computers, its data stays there, and it never calls Sheetsmith or anyone else.</li>
             </ul>
             <p class="muted">Found a workbook Sheetsmith reads wrongly? <a href="https://prepsto.com/#f/atfsscf" target="_blank" rel="noopener" data-prepsto-open>Tell us</a>, ideally with a copy that has no private data in it.</p>

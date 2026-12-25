@@ -1,8 +1,8 @@
 <div class="ui dlg-share">
   <h2 class="dlg-h">Share this report</h2>
   <div class="ui-stack">
-    <p class="muted">Anyone with the link sees whether the workbook converts, its counts, and the names of its sheets, columns and macros. Cell values, the file and your name are never in it.</p>
-    <anvil-component type="CheckBox" name="hide_box" prop:text="Leave the names out: show Sheet 1, Column 1" prop:role='["switch"]'></anvil-component>
+    <p class="muted">Anyone with the link sees whether the workbook converts, its counts, what to check, and the names of the file, its sheets, columns and macros. Cell values, the workbook itself and your name are never in it. Without names it says Sheet 1, Column 1.</p>
+    <anvil-component type="CheckBox" name="hide_box" prop:text="Leave the names out" prop:role='["switch"]'></anvil-component>
     <div anvil:name="link_part" class="dlg-link">
       <anvil-component type="TextBox" name="link_box"></anvil-component>
       <anvil-component type="Button" name="copy_button" prop:text="Copy" prop:role='["btn", "ic-copy"]'></anvil-component>

@@ -368,7 +368,7 @@
     var macros = v.procs.length, okF = f.total - f.unknownCount - f.broken.length, bad = v.no, part = v.partial;
     var share = (f.total ? okF / f.total : 1), level = share === 1 && !bad && !part ? 'yes' : share >= .9 && bad <= macros * .25 ? 'mostly' : 'partly';
     var problems = f.unknownCount + f.broken.length + bad + part;
-    return { level: level, answer: { yes: 'Yes, it converts', mostly: 'Yes, with ' + plural(problems, 'thing') + ' to check', partly: 'Partly: ' + plural(problems, 'thing') + ' need work' }[level],
+    return { level: level, answer: { yes: 'Yes, it converts', mostly: 'Yes, with ' + plural(problems, 'thing') + ' to check', partly: 'Partly: ' + plural(problems, 'thing') + (problems === 1 ? ' needs work' : ' need work') }[level],
       counts: [{ n: bp.sheets.length, of: bp.sheets.length, label: 'sheets', note: plural(str.sheets.filter(function (x) { return !x.hidden; }).length, 'screen') + ' in the app' },
         { n: okF, of: f.total, label: 'formulas', note: plural(Object.keys(f.functions).length, 'function') + ' used' },
         { n: v.ok, of: macros, label: 'macros', note: macros ? (part ? part + ' run partly' : bad ? bad + ' can\'t run' : 'run as they are') : 'none in this file' },

@@ -5,6 +5,11 @@ from ._anvil_designer import SheetFoldTemplate
 from ... import ss, state
 
 
+def _list(names):
+    """Orders, Menu and Archive"""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 class SheetFold(SheetFoldTemplate):
     """The workbook as sheets of paper that fold up into its app (3D: SSFold in theme/assets/ss-nd.js), with the same
     actions as buttons and what each sheet becomes in words. load(structure) may be called before or after it is shown;
@@ -81,9 +86,9 @@ class SheetFold(SheetFoldTemplate):
         reads = [k["from"] for k in d["links"] if k["to"] == s["name"]]
         feeds = [k["to"] for k in d["links"] if k["from"] == s["name"]]
         if reads:
-            parts.append("It reads from %s." % " and ".join(reads))
+            parts.append("It reads from %s." % _list(reads))
         if feeds:
-            parts.append("%s from it." % (" and ".join(feeds) + (" reads" if len(feeds) == 1 else " read")))
+            parts.append("%s from it." % (_list(feeds) + (" reads" if len(feeds) == 1 else " read")))
         self.says.text = " ".join(parts)
 
     def _picked(self, name):

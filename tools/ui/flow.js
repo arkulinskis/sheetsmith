@@ -81,7 +81,7 @@
     await until(() => window.UI_READY && /^#project\//.test(location.hash) && $('.anvil-role-st-h1') && $$('.st-stat').length >= 4, 'example studio', 40000);
     const exampleHash = location.hash;
     ok(/Juniper Bakery/.test(txt($('.anvil-role-st-h1'))) && /example workbook/.test(txt($('.st-banner'))), 'studio: an example opens with its banner');
-    ok($$('.st-sc').length >= 3 && $$('.st-note').length >= 1, 'overview: screens and notes');
+    ok($$('.st-sc').length >= 3 && /converts/.test(txt($('.anvil-role-rv-answer'))) && $$('.sf-chip').length === 4, 'overview: the answer, the sheets and the screens');
     ok(!$('.anvil-role-ic-more') || !$('.anvil-role-ic-more').offsetParent, 'overview: no More menu on an example');
     await tab('screens', () => $$('.st-edit').length >= 3);
     ok($$('.st-col-row').length > 3, 'screens: columns listed');
