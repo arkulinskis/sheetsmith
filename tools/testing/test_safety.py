@@ -308,7 +308,47 @@ try:
     assert state()["state"] != want
     code, x = http("/api/backups/restore", {"id": made, "parts": "all", "rev": state()["rev"]}, "Sam")
     assert code == 200 and state()["state"] == want, "everything is back from the second place"
-    print("SAFETY OK (conflicts, double sends, numbering, 60 saves at once, deleted rows, restore + undo, damaged copies, second server, hard stop, moved columns, second place)")
+
+    # 18. a macro writes one cell several times, moves cells, and is still refused when it worked on an old value
+    row = orders()[0]
+    A, was = row["id"], row["c"][STATUS] or {}
+    was = {k: was[k] for k in ("v", "f") if k in was}
+    steps = [{"t": "rset", "tb": "Orders", "id": A, "ci": STATUS, "v": "Step 1", "was": was}, {"t": "rset", "tb": "Orders", "id": A, "ci": STATUS, "v": "Step 2", "was": {"v": "Step 1"}}]
+    code, x = http("/api/ops", {"base": 1, "batch": "mac1", "ops": steps}, "Sam")
+    assert code == 200 and not x.get("conflicts") and orders()[0]["c"][STATUS]["v"] == "Step 2", "only the first write of a batch is compared"
+    code, x = http("/api/ops", {"base": 1, "batch": "mac2", "ops": steps}, "Priya")
+    assert len(x["conflicts"]) == 1 and x["conflicts"][0]["who"] == "Sam" and orders()[0]["c"][STATUS]["v"] == "Step 2", "a macro on old values is a question too"
+    code, x = http("/api/ops", {"base": 1, "batch": "mac3", "ops": [{"t": "rowsins", "s": "Summary", "r": 1, "n": 1}, {"t": "cell", "s": "Summary", "a": "Z9", "v": 1, "was": {"v": "another place"}}]}, "Sam")
+    assert code == 200 and not x.get("conflicts")
+
+    # 19. eight people hammer five cells with values that are often old: every accepted change was made on the one before it
+    import random
+    ids, taken, guard = [r["id"] for r in orders()[:5]], [], threading.Lock()
+    CI = 2
+    first = {r["id"]: (r["c"][CI] or {}).get("v") for r in orders()[:5]}
+
+    def hammer(n):
+        rnd, seen = random.Random(n), dict(first)
+        for k in range(40):
+            rid, val = rnd.choice(ids), "p%d-%d" % (n, k)
+            code, x = http("/api/ops", {"base": 1, "batch": "h%d-%d" % (n, k), "ops": [{"t": "rset", "tb": "Orders", "id": rid, "ci": CI, "v": val, "was": {"v": seen[rid]}}]}, "P%d" % n)
+            assert code == 200, x
+            if x.get("conflicts"):
+                seen[rid] = x["conflicts"][0]["now"].get("v")
+            else:
+                with guard:
+                    taken.append((x["rev"], rid, seen[rid], val))
+                seen[rid] = val
+
+    ts = [threading.Thread(target=hammer, args=(n,)) for n in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    now = dict(first)
+    for rev, rid, old, val in sorted(taken):
+        assert old == now[rid], "a change was written over without a question"
+        now[rid] = val
+    assert now == {r["id"]: r["c"][CI]["v"] for r in orders()[:5]} and len(set(t[0] for t in taken)) == len(taken) > 40, len(taken)
+    print("SAFETY OK (conflicts, double sends, numbering, 60 saves at once, deleted rows, restore + undo, damaged copies, second server, hard stop, moved columns, second place, macros, %d accepted changes in a row by 8 people)" % len(taken))
 finally:
     if S["p"].poll() is None:
         stop()

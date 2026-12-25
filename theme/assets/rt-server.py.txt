@@ -659,9 +659,16 @@ class Store(object):
     def conflicts(self, ops):
         """Changes made on top of a value that someone else has changed since. op["was"] is what the person saw."""
         out, fresh = [], set((o.get("tb"), o.get("id")) for o in ops if o.get("t") == "radd")
+        done, shifted = set(), set()  # a macro can write one cell many times: only its first write was made on what the server has
         for i, op in enumerate(ops):
+            if op.get("t") in ("rowsdel", "rowsins"):
+                shifted.add(op.get("s"))  # after this, the batch's addresses on that sheet mean other cells
             if "was" not in op:
                 continue
+            place = (op.get("t"), op.get("tb"), op.get("id"), op.get("ci"), op.get("s"), op.get("a"))
+            if place in done or (op.get("t") == "cell" and op.get("s") in shifted):
+                continue
+            done.add(place)
             if op.get("t") == "rset" and (op.get("tb"), op.get("id")) not in fresh:
                 tb = self.state.get("tables", {}).get(op.get("tb"))
                 row = next((r for r in tb["rows"] if r["id"] == op.get("id")), None) if tb else None

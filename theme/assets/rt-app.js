@@ -233,6 +233,7 @@
       var same = !r.epoch || r.epoch === self.epoch;
       if (same && r.rev < self.rev) return;  // an answer from before our own last save
       var news = r.state && (r.rev !== self.rev || !same);
+      if (news && macros) { here = r.here || []; paintHere(); return; }  // a macro is running (or asking something): the news waits, so the macro doesn't lose its own changes
       self.take(r);
       if (news && self.onRemote) self.onRemote(r.state);
       if (r.notice && r.notice.rev > self.noticeSeen) { if (r.notice.who !== (store_get('who', '') || 'Someone')) toast(r.notice.who + ' ' + r.notice.text + '.'); self.noticeSeen = r.notice.rev; }
@@ -393,14 +394,14 @@
       return;
     }
     var cs = b.conflicts, picks = {}, others = b.ops.filter(function (o) { return o.t === 'rset' || o.t === 'cell'; }).filter(function (o) { return !cs.some(function (c) { return opKey(c) === opKey(o); }); });
-    var who = cs[0].who || 'Someone', name = cs[0].tb ? rowName(cs[0].tb, cs[0].id) : '';
+    var who = cs[0].who || 'Someone', many = cs.some(function (c) { return c.tb !== cs[0].tb || c.id !== cs[0].id; }), name = cs[0].tb && !many ? rowName(cs[0].tb, cs[0].id) : '';
     var m = modal('<h2 tabindex="-1" autofocus>' + esc(who + ' changed this while you were working on it') + '</h2><p class="muted">Nothing is lost: both versions are here. Choose which one stays' + (name ? ' in <b>' + esc(name) + '</b>' : '') + '.</p>' +
       cs.map(function (c, k) {
         var o = b.ops[c.i] || b.ops.filter(function (x) { return opKey(x) === opKey(c); })[0];
-        return '<fieldset class="clash"><legend>' + esc(opPlace(c).label) + '</legend>' +
+        return '<fieldset class="clash"><legend>' + esc((many && c.tb ? (rowName(c.tb, c.id) || c.tb) + ': ' : '') + opPlace(c).label) + '</legend>' +
           '<label><input type="radio" name="k' + k + '" value="theirs"><span><small>' + esc((c.who || 'Someone') + when(c)) + '</small><b>' + esc(opShow(c, c.now)) + '</b></span></label>' +
           '<label><input type="radio" name="k' + k + '" value="mine"><span><small>You, just now</small><b>' + esc(opShow(c, o)) + '</b></span></label></fieldset>';
-      }).join('') + (others.length ? '<p class="small muted">Saved with it: ' + esc(others.map(function (o) { return opPlace(o).label + ' ' + opShow(o, o); }).join(', ')) + '</p>' : '') +
+      }).join('') + (others.length ? '<p class="small muted">Saved with it: ' + esc(others.slice(0, 6).map(function (o) { return (o.tb && o.id !== cs[0].id ? rowName(o.tb, o.id) + ' ' : '') + opPlace(o).label + ' ' + opShow(o, o); }).join(', ') + (others.length > 6 ? ' and ' + (others.length - 6) + ' more' : '')) + '</p>' : '') +
       '<div class="foot">' + (cs.length > 1 ? '<button class="btn left" data-all="theirs">All of ' + esc(who) + '\'s</button><button class="btn" data-all="mine">All of mine</button>' : '') + '<button class="btn primary" data-done disabled>Save this choice</button></div>', { noClose: true, wide: cs.length > 1 });
     var done = m.el.querySelector('[data-done]');
     var check = function () { cs.forEach(function (c, k) { var x = m.el.querySelector('[name=k' + k + ']:checked'); picks[k] = x && x.value; }); done.disabled = cs.some(function (c, k) { return !picks[k]; }); };
@@ -482,8 +483,16 @@
     renderScreen();
     return p;
   }
+  var macros = 0;
+  /* While a macro runs, other people's changes wait; what it wrote is compared by the server like any other change. */
+  function during(p) { macros++; var end = function () { macros--; }; p.then(end, end); return p; }
+  /* The newest data first, so a macro doesn't work on what was true some seconds ago. Never waits long for a weak network. */
+  function newest() {
+    if (MODE !== 'server' || status === 'off' || !store.poll) return Promise.resolve();
+    return Promise.race([store.poll(), new Promise(function (ok) { setTimeout(ok, 1500); })]);
+  }
   function runMacro(name, label, btn) {
-    var p = machine.run(name, { sheet: current && current.sheet, caller: label || name }).then(function (res) { return applyResult(res); });
+    var p = newest().then(function () { return during(machine.run(name, { sheet: current && current.sheet, caller: label || name })); }).then(function (res) { return applyResult(res); });
     return busy(btn, p);
   }
   /* After someone edits cells: the sheet's Worksheet_Change (once per cell), then Workbook_SheetChange. */
@@ -491,8 +500,8 @@
     if (APP.events === false || !machine) return Promise.resolve();
     var chain = Promise.resolve();
     cells.forEach(function (c) {
-      chain = chain.then(function () { return machine.fire('Worksheet_Change', sheet, { sheet: sheet, r1: c.r, c1: c.c, r2: c.r, c2: c.c }); }).then(function (r) { return applyResult(r, true); })
-        .then(function () { return machine.fire('Workbook_SheetChange', sheet, { sheet: sheet, r1: c.r, c1: c.c, r2: c.r, c2: c.c }); }).then(function (r) { return applyResult(r, true); });
+      chain = chain.then(function () { return during(machine.fire('Worksheet_Change', sheet, { sheet: sheet, r1: c.r, c1: c.c, r2: c.r, c2: c.c })); }).then(function (r) { return applyResult(r, true); })
+        .then(function () { return during(machine.fire('Workbook_SheetChange', sheet, { sheet: sheet, r1: c.r, c1: c.c, r2: c.r, c2: c.c })); }).then(function (r) { return applyResult(r, true); });
     });
     return chain;
   }

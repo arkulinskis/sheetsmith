@@ -1265,6 +1265,9 @@
   }
   SE.cellFromInput = cellFromInput;
 
+  /* What a change was made on top of, for the server to compare (macros too, not only typing). */
+  function noteWas(op, cell) { if ('was' in op) return; op.was = {}; if (cell && cell.v != null) op.was.v = cell.v; if (cell && cell.f) op.was.f = cell.f; }
+
   /* Apply one op to a state (same rules as runtime/server.py). Returns true if something changed. */
   SE.applyOp = function (state, op, bp) {
     var tables = state.tables;
@@ -1272,6 +1275,7 @@
       case 'cell': {
         var sc = state.sheets[op.s]; if (!sc) return false;
         var cur = sc.cells[op.a] || {}, nc = {};
+        noteWas(op, cur);
         if (cur.s != null) nc.s = cur.s;
         if (op.f) nc.f = op.f; else if (op.v != null && op.v !== '') nc.v = op.v;
         if (op.z) nc.z = op.z; else if (cur.z) nc.z = cur.z;
@@ -1291,6 +1295,7 @@
         var rw = t2.rows.find(function (r) { return r.id === op.id; }); if (!rw) return false;
         while (rw.c.length <= op.ci) rw.c.push(null);
         var old = rw.c[op.ci] || {}, cell = {};
+        noteWas(op, old);
         if (old.s != null) cell.s = old.s;
         if (op.f) cell.f = op.f; else if (op.v != null && op.v !== '') cell.v = op.v;
         if (op.z) cell.z = op.z; else if (old.z) cell.z = old.z;
