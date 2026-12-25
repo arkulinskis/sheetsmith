@@ -5,7 +5,7 @@ from anvil.js import window
 from ._anvil_designer import GuideTemplate
 from ... import router, ss
 
-SECTIONS = ["what", "screens", "formulas", "vba", "network", "limits"]
+SECTIONS = ["what", "screens", "formulas", "vba", "network", "safe", "limits"]
 OBJECTS = ["Application", "Workbook", "Sheets", "Worksheet", "Range", "ListObject", "ListRows", "ListRow", "ListColumns",
            "ListColumn", "Dictionary", "Collection", "ErrObject"]
 HIDDEN_VBA = {"shell", "dir", "freefile", "getobject", "curdir"}
