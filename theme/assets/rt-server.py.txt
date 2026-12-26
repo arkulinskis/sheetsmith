@@ -4,10 +4,12 @@
     python server.py                 start (opens your browser; prints the address for other devices)
     python server.py --port 9000     use another port          python server.py --no-browser
     python server.py --pin 4821      ask for a PIN             python server.py --reset   (back to the workbook's data)
+    python server.py --roles-off     switch off People and access, when nobody can get in any more
 
 Needs Python 3.8 or newer and nothing else. Everything stays on this computer:
     index.html          the app itself (made by Sheetsmith; also works on its own, saving in one browser)
     data/app.db         the data everyone shares (SQLite)
+    Excel link/         only when you switch it on: one Excel file that stays in step with the app
     data/backups/       a copy of the data every day (the last 30 are kept); put one back from the app's Backups page
     second-copy.txt     optional: one line with a folder on another disk; every copy goes there too
 Anyone who can reach this computer on the network can open the app, so use it on networks you trust
@@ -114,7 +116,7 @@ def _cell(cur, op):
         cell["v"] = op["v"]
     if op.get("z"):
         cell["z"] = op["z"]
-    elif cur and cur.get("z"):
+    elif cur and cur.get("z") and not op.get("nz"):  # nz: an undo takes off the format a macro put on
         cell["z"] = cur["z"]
     return cell
 
@@ -138,7 +140,9 @@ def apply_op(state, op):
             return False
         row = {"id": str(op["id"])[:40], "c": [dict(x) if isinstance(x, dict) else None for x in (op.get("c") or [])]}
         idx = next((i for i, r in enumerate(tb["rows"]) if r["id"] == op.get("after")), -1) if op.get("after") else -1
-        if op.get("at") == 0:
+        if isinstance(op.get("pos"), int) and op["pos"] >= 0:  # an undo puts a row back where it was
+            tb["rows"].insert(min(op["pos"], len(tb["rows"])), row)
+        elif op.get("at") == 0:
             tb["rows"].insert(0, row)
         elif idx >= 0:
             tb["rows"].insert(idx + 1, row)
@@ -299,6 +303,122 @@ class Busy(Exception):
     """A change that can't be taken right now, with a sentence for the person."""
 
 
+class Refused(Exception):
+    """Something this person may not do, with a sentence for them."""
+
+
+# --------------------------------------------------------------------------------------------- who may do what
+NONE, SEE, ASK, EDIT, APPROVE = range(5)  # per sheet: no access, look, change after someone approves, change, change + approve
+
+
+class Person(object):
+    """Who is asking. Without "People and access" switched on, everyone may do everything (levels is None)."""
+
+    def __init__(self, name="Someone", pid=None, role=None, levels=None, owner=False):
+        self.name, self.pid, self.role, self.levels, self.owner = name, pid, role, levels, owner
+
+    def level(self, sheet):
+        if self.levels is None or self.owner:
+            return APPROVE
+        return self.levels.get(sheet, NONE)  # a sheet nobody decided about (from a newer download) stays closed
+
+    def sees_all(self, sheets):
+        return self.levels is None or self.owner or all(self.level(s) >= SEE for s in sheets)
+
+
+def code_hash(code, salt):
+    return hashlib.pbkdf2_hmac("sha256", str(code).encode(), bytes.fromhex(salt), 120000).hex()
+
+
+def bare(cell):
+    """A formula's cell without the value the workbook had for it: that value can come from a sheet this person may not see."""
+    return {k: v for k, v in cell.items() if k != "v"} if isinstance(cell, dict) and cell.get("f") and "v" in cell else cell
+
+
+def in_text(f):
+    """A formula without its quoted texts."""
+    return re.sub(r'"(?:[^"]|"")*"', '""', str(f or ""))
+
+
+def closed_words(bp, closed):
+    """How a formula can name the closed sheets: the sheets, their tables, and defined names that point at either."""
+    sheets = set(x.casefold() for x in closed)
+    words = set(t["name"].casefold() for t in bp.get("tables", []) if t["sheet"] in closed)
+    for _ in range(3):
+        for n in bp.get("names", []):
+            if touches(n.get("ref"), sheets, words):
+                words.add(n["name"].casefold())
+    return sheets, words
+
+
+def touches(f, sheets, words):
+    f = in_text(f)
+    for m in re.finditer(r"(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))(?::[^\W\d][\w.]*)?!", f):
+        if (m.group(1) or m.group(2)).replace("''", "'").casefold() in sheets:
+            return True
+    return bool(words) and any(m.group(0).casefold() in words for m in re.finditer(r"[^\W\d][\w.]*", f))
+
+
+# --------------------------------------------------------------------------------------------- input guards
+GUARD_KINDS = ("date", "number", "whole", "oneof", "filled", "unique", "length")
+
+
+def is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def clean_guards(items, bp):
+    """Only guards that make sense for the tables of this app."""
+    out, cols = [], columns_of(bp)
+    for g in items if isinstance(items, list) else []:
+        if not isinstance(g, dict) or g.get("kind") not in GUARD_KINDS or g.get("col") not in cols.get(g.get("tb"), []):
+            continue
+        x = {"id": re.sub(r"[^\w-]", "", str(g.get("id") or ""))[:40] or secrets.token_hex(4), "tb": g["tb"], "col": g["col"], "kind": g["kind"],
+             "mode": g["mode"] if g.get("mode") in ("warn", "stop") else "off"}
+        for k in ("min", "max"):
+            if is_num(g.get(k)):
+                x[k] = g[k]
+        if g["kind"] == "oneof":
+            x["list"] = [str(v)[:120] for v in g.get("list") or [] if str(v).strip()][:60]
+            if not x["list"]:
+                continue
+        out.append(x)
+    return out[:200]
+
+
+def guard_key(v):
+    return ("n", round(float(v), 9)) if is_num(v) else ("t", str(v).strip().casefold())
+
+
+def guard_problem(g, cell, others=()):
+    """What is wrong with this value, in a sentence, or "". The app has the same rules (SE.guardProblem in rt-formula.js)."""
+    v = cell.get("v") if isinstance(cell, dict) else None
+    if isinstance(cell, dict) and cell.get("f"):
+        return ""  # a formula: this server doesn't calculate, so it can't tell
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return "This can't be left empty." if g["kind"] == "filled" else ""
+    k = g["kind"]
+    if k in ("date", "number", "whole"):
+        if not is_num(v):
+            return "This should be a %s, not \u201c%s\u201d." % ("date" if k == "date" else "number", short(v))
+        if k == "whole" and v != int(v):
+            return "This should be a whole number."
+        lo, hi = g.get("min"), g.get("max")
+        say = lambda x: nice(x, "date" if k == "date" else "")
+        if (lo is not None and v < lo) or (hi is not None and v > hi):
+            return "This should be %s." % ("between %s and %s" % (say(lo), say(hi)) if lo is not None and hi is not None else "%s or %s" % (say(lo), "later" if k == "date" else "more") if lo is not None else "%s or %s" % (say(hi), "earlier" if k == "date" else "less"))
+    elif k == "oneof":
+        if guard_key(v) not in [guard_key(x) for x in g["list"]] and str(v).strip().casefold() not in [x.strip().casefold() for x in g["list"]]:
+            return "This should be one of: %s." % ", ".join(g["list"][:12])
+    elif k == "unique":
+        if guard_key(v) in others:
+            return "\u201c%s\u201d is already in this list." % short(nice(v))
+    elif k == "length":
+        if g.get("max") is not None and len(str(v)) > g["max"]:
+            return "This should be at most %d characters." % g["max"]
+    return ""
+
+
 def columns_of(bp):
     return {t["name"]: [c["name"] for c in t.get("columns") or []] for t in (bp or {}).get("tables", [])}
 
@@ -411,6 +531,9 @@ def second_place(arg):
     return ""
 
 
+MOST = 50000  # changes in one go
+
+
 class Store(object):
     """Everything people share. One change = one SQLite transaction, so a power cut leaves the old or the new data,
     never half of it. self.saved is the text that is safely in the database: a failed change goes back to it."""
@@ -427,9 +550,19 @@ class Store(object):
         self.db.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, rev INTEGER, at TEXT, who TEXT, text TEXT)")
         have = [r[1] for r in self.db.execute("PRAGMA table_info(log)")]
-        for col in ("tb", "rid"):  # which table and row a change was about (added 2026-11; older data.db files get them here)
+        # which table and row a change was about (2026-11), its sheets, cell and counts (2026-12). Older data files get them here
+        for col in ("tb", "rid", "sh", "a", "acts", "kind"):
             if col not in have:
                 self.db.execute("ALTER TABLE log ADD COLUMN %s TEXT" % col)
+        # edits: what each change did, exactly, so one can be undone. log_id = the line in the history it belongs to
+        self.db.execute("CREATE TABLE IF NOT EXISTS edits (id INTEGER PRIMARY KEY AUTOINCREMENT, log_id INTEGER, t TEXT, sh TEXT, tb TEXT, rid TEXT, col TEXT, a TEXT, "
+                        "old TEXT, new TEXT, undone INTEGER DEFAULT 0)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS edits_log ON edits (log_id)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS edits_row ON edits (tb, rid)")
+        # people and access; proposals: changes that wait for someone's approval
+        self.db.execute("CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, role TEXT, salt TEXT, hash TEXT, active INTEGER DEFAULT 1, made TEXT)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS proposals (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, who TEXT, pid TEXT, ops TEXT, sh TEXT, lines TEXT, label TEXT, "
+                        "status TEXT DEFAULT 'waiting', by TEXT, done TEXT, note TEXT)")
         # batches: changes already taken, so a device that sends one twice (weak Wi-Fi) doesn't do it twice
         self.db.execute("CREATE TABLE IF NOT EXISTS batches (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, rev INTEGER)")
         # trash: deleted rows, so one can be brought back
@@ -454,8 +587,8 @@ class Store(object):
             if reset:
                 self.must_backup("before-reset")
                 self.state, self.rev = json.loads(json.dumps(seed)), self.rev + 1
-                self.db.execute("DELETE FROM log")
-                self.db.execute("DELETE FROM trash")
+                for t in ("log", "trash", "edits", "proposals"):
+                    self.db.execute("DELETE FROM " + t)
             elif new_build:
                 print("  Note: this is a newer download of the app; your data was kept. (python server.py --reset starts over.)")
                 self.must_backup("before-update")
@@ -463,8 +596,20 @@ class Store(object):
                 self.rev += 1
         for k, v in (("built", CONFIG.get("built") or ""), ("secret", self.secret), ("epoch", self.epoch), ("columns", json.dumps(columns_of(self.bp)))):
             self.db.execute("INSERT OR REPLACE INTO kv VALUES (?, ?)", (k, v))
+        self.roles = json.loads(self.kv("roles") or "null") or {"on": False, "roles": []}
+        self.conf = json.loads(self.kv("conf") or "null") or {"guards": [], "forms": {}}
+        known = set(self.conf.get("had") or [])  # guards made in Sheetsmith come along once; what is changed here afterwards stays
+        fresh = [g for g in clean_guards((getattr(App, "data", None) or {}).get("app", {}).get("guards"), self.bp) if g["id"] not in known and g["mode"] != "off"]
+        if fresh:
+            self.conf["guards"] = [g for g in self.conf["guards"] if g["id"] not in [f["id"] for f in fresh]] + fresh
+            self.conf["had"] = sorted(known | set(g["id"] for g in fresh))
+            self.db.execute("INSERT OR REPLACE INTO kv VALUES ('conf', ?)", (json.dumps(self.conf),))
+        self.sheet_of = {t["name"]: t["sheet"] for t in self.bp.get("tables", [])}
         self.save()
         self.daily_backup()
+
+    def put(self, k, v):
+        self.db.execute("INSERT OR REPLACE INTO kv VALUES (?, ?)", (k, v))
 
     def kv(self, k):
         r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
@@ -636,7 +781,7 @@ class Store(object):
             text = "put back %s from the copy of %s%s" % (what, m.group(1), " %s:%s" % (m.group(2)[:2], m.group(2)[2:4]) if m.group(2) else "")
             self.rev += 1
             self.notice = {"rev": self.rev, "who": who, "text": text}
-            self.db.execute("INSERT INTO log (rev, at, who, text) VALUES (?, ?, ?, ?)", (self.rev, dt.datetime.now().isoformat(timespec="seconds"), who, text))
+            self.db.execute("INSERT INTO log (rev, at, who, text, kind) VALUES (?, ?, ?, ?, 'restore')", (self.rev, dt.datetime.now().isoformat(timespec="seconds"), who, text))
             self.db.execute("INSERT OR REPLACE INTO kv VALUES ('notice', ?)", (json.dumps(self.notice),))
             self.save()
         except Exception:
@@ -700,21 +845,111 @@ class Store(object):
                              "now": {k: now[k] for k in ("v", "f") if k in now} if isinstance(now, dict) else {}}, **self.last_change(op)))
         return out
 
-    def apply(self, ops, who, batch=None):
-        """Take a list of changes. All of them or none: {"conflicts": [...]} when someone else changed the same thing."""
-        ops = [op for op in ops[:5000] if isinstance(op, dict)]
+    def op_sheet(self, op):
+        """The sheet a change is on, or None when there is no such sheet or table."""
+        if op.get("t") in ("radd", "rset", "rdel", "rorder"):
+            return self.sheet_of.get(op.get("tb"))
+        return op.get("s") if op.get("s") in self.state["sheets"] else None
+
+    def submit(self, ops, p, batch=None, sure=False, macro="", undo=None, suffix=""):
+        """Changes from a person: may they, do the input guards agree, has nobody been there first, and then apply them,
+        or put them aside until someone approves. Every way in comes through here: typing, pasting, macros, undo, Excel."""
+        ops = [op for op in ops if isinstance(op, dict)]
+        if len(ops) > MOST:
+            raise Busy("That is more than 50,000 changes at once, so nothing was saved. Do it in smaller parts.")
         if batch and self.db.execute("SELECT 1 FROM batches WHERE id=?", (batch,)).fetchone():
             return {"again": True}
-        found = self.conflicts(ops)
+        ask = False
+        if p.levels is not None and not p.owner:
+            for op in ops:
+                sheet = self.op_sheet(op)
+                lv = p.level(sheet) if sheet else NONE
+                if lv < ASK:
+                    raise Refused("You can look at %s but not change it, so nothing was saved." % sheet if lv == SEE else "This changes a part of the app you don't have access to, so nothing was saved.")
+                ask = ask or lv == ASK
+        label = None
+        if undo is not None:
+            label = self.undo_label(undo, ops)
+            if label is None:
+                undo = None
+        if undo is None:
+            found = self.guarded(ops, sure)
+            if found:
+                return {"guards": found}
+        if ask:
+            found = self.conflicts(ops)
+            return {"conflicts": found} if found else self.propose(ops, p, batch, macro, label or ("from Excel" if suffix else None))
+        return self.apply(ops, p.name, batch, macro=macro, label=label, undo=undo, suffix=suffix)
+
+    def guarded(self, ops, sure=False):
+        """What the input guards say about these changes, taken together (a new row and its values are one thing)."""
+        guards = {}
+        for g in self.conf["guards"]:
+            if g["mode"] == "stop" or (g["mode"] == "warn" and not sure):
+                guards.setdefault(g["tb"], []).append(g)
+        if not guards:
+            return []
+        cols, final, gone, fresh = columns_of(self.bp), {}, set(), set()
+        for i, op in enumerate(ops):
+            tb, rid = op.get("tb"), op.get("id")
+            if tb not in guards:
+                continue
+            if op.get("t") == "radd":
+                fresh.add((tb, rid))
+                for ci in range(len(cols[tb])):
+                    c = (op.get("c") or [])[ci] if ci < len(op.get("c") or []) else None
+                    final[(tb, rid, ci)] = (i, c if isinstance(c, dict) else None)
+            elif op.get("t") == "rset" and isinstance(op.get("ci"), int):
+                final[(tb, rid, op["ci"])] = (i, {"v": op.get("v"), "f": op.get("f")})
+            elif op.get("t") == "rdel":
+                gone.add((tb, rid))
+        out = []
+        for tb, gs in guards.items():
+            rows = {r["id"]: r for r in self.state.get("tables", {}).get(tb, {"rows": []})["rows"]}
+            for g in gs:
+                ci = cols[tb].index(g["col"])
+                mine = [(k[1], v) for k, v in final.items() if k[0] == tb and k[2] == ci and (tb, k[1]) not in gone]
+                if not mine:
+                    continue
+                seen = {}
+                if g["kind"] == "unique":
+                    for rid, r in rows.items():
+                        c = r["c"][ci] if ci < len(r["c"]) else None
+                        if (tb, rid) not in gone and (tb, rid, ci) not in final and isinstance(c, dict) and c.get("v") not in (None, ""):
+                            seen[guard_key(c["v"])] = 1
+                for rid, (i, c) in mine:
+                    if rid not in rows and (tb, rid) not in fresh:
+                        continue  # the row is gone: the conflict check says so
+                    now = rows[rid]["c"][ci] if rid in rows and ci < len(rows[rid]["c"]) else None
+                    if (tb, rid) not in fresh and same_value(now, c):
+                        continue  # as it was: older values that don't fit are left in peace
+                    msg = guard_problem(g, c, seen)
+                    if g["kind"] == "unique" and isinstance(c, dict) and c.get("v") not in (None, ""):
+                        seen[guard_key(c["v"])] = 1
+                    if msg:
+                        out.append({"i": i, "tb": tb, "id": rid, "ci": ci, "col": g["col"], "mode": g["mode"], "message": msg, "value": nice(cell_text(c), col_type(tb, g["col"])),
+                                    "row": row_label(rows[rid], tb) if rid in rows else "a new row"})
+                        if len(out) >= 40:
+                            return out
+        return out
+
+    def apply(self, ops, who, batch=None, macro="", label=None, undo=None, suffix="", force=False):
+        """Take a list of changes. All of them or none: {"conflicts": [...]} when someone else changed the same thing."""
+        ops = [op for op in ops if isinstance(op, dict)]
+        if len(ops) > MOST:
+            raise Busy("That is more than 50,000 changes at once, so nothing was saved. Do it in smaller parts.")
+        if batch and self.db.execute("SELECT 1 FROM batches WHERE id=?", (batch,)).fetchone():
+            return {"again": True}
+        found = [] if force else self.conflicts(ops)
         if found:
             return {"conflicts": found}
         self.daily_backup()  # before the first change of a day
         before, now = self.rev, dt.datetime.now().isoformat(timespec="seconds")
-        entries, renumbered, changed = [], [], False  # entries: (text, table, row id), so each record shows its own history
-        cols = columns_of(self.bp)
+        entries, renumbered, changed = [], [], False  # entries: (text, table, row id, sheet, cell, edit), so each record shows its own history
+        cols, added, acts = columns_of(self.bp), [], {}
         try:
             for op in ops:
-                tb = self.state.get("tables", {}).get(op.get("tb")) if op.get("t") in ("rset", "rdel") else None
+                tb = self.state.get("tables", {}).get(op.get("tb")) if op.get("t") in ("rset", "rdel", "rorder") else None
                 if op.get("seq") and tb and isinstance(op.get("ci"), int):  # the next number, given out here so two people never get the same one
                     used = [r["c"][op["ci"]].get("v") for r in tb["rows"] if r["id"] != op.get("id") and op["ci"] < len(r["c"]) and isinstance(r["c"][op["ci"]], dict)]
                     used = [v for v in used if isinstance(v, (int, float)) and not isinstance(v, bool)]
@@ -725,26 +960,29 @@ class Store(object):
                 if pos >= 0:
                     self.db.execute("INSERT INTO trash (rev, at, who, tb, rid, pos, cols, row) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                                     (before + 1, now, who, op["tb"], op["id"], pos, json.dumps(cols.get(op["tb"])), json.dumps(tb["rows"][pos])))
-                old = old_value(self.state, op)
+                old, was = old_value(self.state, op), self.before(op, pos)
                 if apply_op(self.state, op):
-                    changed = True
-                    rid = str(op.get("id"))[:40] if op.get("t") in ("radd", "rset", "rdel") and op.get("id") else None
-                    entries.append((describe(op, self.bp, old), op.get("tb") if rid else None, rid))
+                    changed, t, sheet = True, op.get("t"), self.op_sheet(op)
+                    rid = str(op.get("id"))[:40] if t in ("radd", "rset", "rdel") and op.get("id") else None
+                    ci = op.get("ci")
+                    edit = [t, sheet, op.get("tb") if tb or t == "radd" else None, rid, cols.get(op.get("tb"), [])[ci] if t == "rset" and ci < len(cols.get(op.get("tb"), [])) else None,
+                            op.get("a"), was, self.after(op)]
+                    if t == "radd":
+                        added.append((edit, op["tb"], rid))
+                    entries.append((describe(op, self.bp, old), op.get("tb") if rid else None, rid, sheet, op.get("a") if t == "cell" else None, edit))
+                    n = acts.setdefault(op.get("tb") if t in ("radd", "rset", "rdel", "rorder") else "sheet " + str(sheet), [0, 0, 0])
+                    n[{"radd": 0, "rowsins": 0, "rdel": 2, "rowsdel": 2}.get(t, 1)] += 1
+            for edit, tn, rid in added:  # a new row, as it was when the whole step was done
+                row = next((r for r in self.state["tables"][tn]["rows"] if r["id"] == rid), None)
+                edit[7] = {"row": json.loads(json.dumps(row))} if row else None
             if batch:
                 self.db.execute("INSERT INTO batches (id, rev) VALUES (?, ?)", (batch, before + 1))
                 self.db.execute("DELETE FROM batches WHERE n <= (SELECT MAX(n) FROM batches) - 5000")
             if changed:
                 self.rev += 1
-                if len(entries) > 12:
-                    tbs = set(e[1] for e in entries)
-                    if all(e[0].startswith("added a row to ") for e in entries) and len(tbs) == 1:
-                        text = "added %d rows to %s" % (len(entries), entries[0][1])
-                    else:
-                        text = "made %d changes (%s, ...)" % (len(entries), "; ".join(dict.fromkeys(e[0] for e in entries[:3])))
-                    entries = [(text, tbs.pop() if len(tbs) == 1 else None, None)]
-                for text, tb, rid in entries:
-                    self.db.execute("INSERT INTO log (rev, at, who, text, tb, rid) VALUES (?, ?, ?, ?, ?, ?)", (self.rev, now, who, text, tb, rid))
+                self.write_log(entries, who, now, macro, label, suffix, acts, undo)
                 self.db.execute("DELETE FROM trash WHERE id <= (SELECT MAX(id) FROM trash) - 2000")
+                self.db.execute("DELETE FROM edits WHERE id <= (SELECT MAX(id) FROM edits) - 200000")
                 self.save()
             else:
                 self.db.commit()
@@ -753,12 +991,426 @@ class Store(object):
             raise
         return {"changed": changed, "renumbered": renumbered}
 
-    def deleted(self, limit=100):
+    def write_log(self, entries, who, now, macro, label, suffix, acts, undo):
+        """The history's lines for one step: one per change, or one for all of it (a macro, an undo, a big paste)."""
+        lines = [(e[0] + suffix, e[1], e[2], [e[3]], e[4], [e[5]]) for e in entries]
+        kind = "undo" if label else "macro:" + macro if macro else ""
+        if label or macro or len(entries) > 12:
+            tbs, sheets = set(e[1] for e in entries), list(dict.fromkeys(e[3] for e in entries))
+            if label:
+                text = label
+            elif macro and len(entries) == 1:
+                text = "%s (by the macro %s)" % (entries[0][0], macro)
+            elif all(e[0].startswith("added a row to ") for e in entries) and len(tbs) == 1:
+                text = "added %d rows to %s" % (len(entries), entries[0][1])
+            else:
+                text = "%s %d changes (%s%s)" % ("ran the macro %s:" % macro if macro else "made", len(entries), "; ".join(dict.fromkeys(e[0] for e in entries[:3])), ", ..." if len(entries) > 3 else "")
+            one = len(entries) == 1
+            lines = [(text + suffix, tbs.pop() if len(tbs) == 1 else None, entries[0][2] if one else None, sheets, entries[0][4] if one else None, [e[5] for e in entries])]
+        for i, (text, tb, rid, sheets, a, edits) in enumerate(lines):
+            cur = self.db.execute("INSERT INTO log (rev, at, who, text, tb, rid, sh, a, acts, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                  (self.rev, now, who, text, tb, rid, json.dumps(sheets), a, json.dumps(acts) if i == 0 else None, kind))
+            for t, sh, tb_, rid_, col, a_, old, new in edits:
+                self.db.execute("INSERT INTO edits (log_id, t, sh, tb, rid, col, a, old, new) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                (cur.lastrowid, t, sh, tb_, rid_, col, a_, json.dumps(old), json.dumps(new)))
+            if undo is not None and i == 0:
+                self.db.execute("UPDATE edits SET undone=? WHERE log_id=?", (cur.lastrowid, undo))
+                # a deleted row that is back through an undo doesn't wait among the deleted rows any more
+                self.db.execute("UPDATE trash SET back=1 WHERE back=0 AND EXISTS (SELECT 1 FROM edits e WHERE e.log_id=? AND e.t='rdel' AND e.tb=trash.tb AND e.rid=trash.rid)", (undo,))
+
+    # ---- one change back
+    def before(self, op, pos):
+        """What a change is about to replace, exactly."""
+        t = op.get("t")
+        tb = self.state.get("tables", {}).get(op.get("tb"))
+        if t == "rset" and tb:
+            row = next((r for r in tb["rows"] if r["id"] == op.get("id")), None)
+            ci = op.get("ci")
+            return dict(row["c"][ci]) if row and isinstance(ci, int) and 0 <= ci < len(row["c"]) and row["c"][ci] else None
+        if t == "cell" and op.get("s") in self.state["sheets"]:
+            c = self.state["sheets"][op["s"]]["cells"].get(op.get("a"))
+            return dict(c) if c else None
+        if t == "rdel" and tb and pos >= 0:
+            return {"row": json.loads(json.dumps(tb["rows"][pos])), "pos": pos, "cols": columns_of(self.bp).get(op["tb"])}
+        if t == "rorder" and tb:
+            return [r["id"] for r in tb["rows"]]
+        if t in ("rowsdel", "rowsins") and op.get("s") in self.state["sheets"]:
+            r0, n = int(op.get("r") or 0), max(1, int(op.get("n") or 1))
+            cells = {a: dict(c) for a, c in self.state["sheets"][op["s"]]["cells"].items() if t == "rowsdel" and parse_ref(a) and r0 <= parse_ref(a)[0] < r0 + n}
+            return {"r": r0, "n": n, "cells": cells}
+        return None
+
+    def after(self, op):
+        t = op.get("t")
+        if t == "rset":
+            row = next(r for r in self.state["tables"][op["tb"]]["rows"] if r["id"] == op["id"])
+            return dict(row["c"][op["ci"]]) if row["c"][op["ci"]] else None
+        if t == "cell":
+            c = self.state["sheets"][op["s"]]["cells"].get(op["a"])
+            return dict(c) if c else None
+        if t == "rorder":
+            return [r["id"] for r in self.state["tables"][op["tb"]]["rows"]]
+        return None
+
+    def undo_ops(self, log_id):
+        """The changes that take one line of the history back, made on what that line left behind. The usual conflict
+        check then refuses them when someone has changed the same thing since."""
+        rows = self.db.execute("SELECT id, t, sh, tb, rid, col, a, old, new, undone FROM edits WHERE log_id=? ORDER BY id DESC", (log_id,)).fetchall()
+        if not rows:
+            raise Busy("This change is too old to undo by itself. A copy in Backups still has how things were.")
+        if any(r[9] for r in rows):
+            raise Busy("This change has already been undone.")
+        cols, ops, tables = columns_of(self.bp), [], self.state.get("tables", {})
+        fresh = set((r[3], r[4]) for r in rows if r[1] == "radd")
+        plain = lambda c: {k: c[k] for k in ("v", "f") if k in c} if isinstance(c, dict) else {}
+        back = lambda c, had: {"v": (c or {}).get("v"), "f": (c or {}).get("f"), "z": (c or {}).get("z"), "nz": bool((had or {}).get("z") and not (c or {}).get("z"))}
+        for eid, t, sh, tb, rid, col, a, old, new, _ in rows:
+            old, new = json.loads(old or "null"), json.loads(new or "null")
+            if tb and tb not in tables:
+                raise Busy("The table %s isn't in the app any more." % tb)
+            if t == "rset":
+                if (tb, rid) in fresh:
+                    continue  # the whole row goes
+                if col not in cols.get(tb, []):
+                    raise Busy("The column %s isn't in the app any more." % (col or "it was in"))
+                ops.append(dict(back(old, new), t="rset", tb=tb, id=rid, ci=cols[tb].index(col), was=plain(new)))
+            elif t == "cell":
+                ops.append(dict(back(old, new), t="cell", s=sh, a=self.moved(sh, a, eid, log_id), was=plain(new)))
+            elif t == "radd":
+                if not new:
+                    continue  # the step deleted it again itself
+                ops.append({"t": "rdel", "tb": tb, "id": rid, "was": [plain(c) for c in new["row"]["c"]]})
+            elif t == "rdel":
+                if (tb, rid) in fresh:
+                    continue
+                if any(r["id"] == rid for r in tables[tb]["rows"]):
+                    raise Busy("That row is already back in the list.")
+                row = old["row"]
+                if old.get("cols") and old["cols"] != cols[tb]:
+                    row = fit_columns({"rows": [row]}, old["cols"], cols[tb])["rows"][0]
+                ops.append({"t": "radd", "tb": tb, "id": rid, "c": row["c"], "pos": old["pos"]})
+            elif t == "rorder":
+                have = set(new) & set(old)
+                if [r["id"] for r in tables[tb]["rows"] if r["id"] in have] != [i for i in new if i in have]:
+                    raise Busy("%s has been sorted or changed again since, so the old order can't be put back." % tb)
+                ops.append({"t": "rorder", "tb": tb, "ids": old})
+            elif t in ("rowsdel", "rowsins"):
+                if self.db.execute("SELECT 1 FROM edits WHERE id > ? AND log_id != ? AND sh=? AND t IN ('cell', 'rowsdel', 'rowsins') LIMIT 1", (eid, log_id, sh)).fetchone():
+                    raise Busy("Other changes were made on %s since, and undoing this would move them. Undo those first, or use a copy from Backups." % sh)
+                ops.append({"t": "rowsins" if t == "rowsdel" else "rowsdel", "s": sh, "r": old["r"], "n": old["n"]})
+                ops += [dict(back(c, None), t="cell", s=sh, a=x) for x, c in old["cells"].items()]
+        if not ops:
+            raise Busy("There is nothing left to undo here.")
+        return ops
+
+    def moved(self, sheet, a, eid, log_id):
+        """Where a cell is now: rows may have been put in or taken out above it since."""
+        r, c = parse_ref(a)
+        for t, old in self.db.execute("SELECT t, old FROM edits WHERE id > ? AND log_id != ? AND sh=? AND t IN ('rowsdel', 'rowsins') ORDER BY id", (eid, log_id, sheet)).fetchall():
+            o = json.loads(old)
+            if t == "rowsins":
+                r += o["n"] if r >= o["r"] else 0
+            elif o["r"] <= r < o["r"] + o["n"]:
+                raise Busy("The row this cell was in has been deleted since.")
+            elif r >= o["r"] + o["n"]:
+                r -= o["n"]
+        return col_letters(c) + str(r)
+
+    def undo_label(self, log_id, ops):
+        """The history's line for an undo, or None when these changes aren't about what that line did."""
+        line = self.db.execute("SELECT text, who, at FROM log WHERE id=?", (log_id,)).fetchone() if isinstance(log_id, int) else None
+        if not line:
+            return None
+        try:
+            real = [self.op_key(o) for o in self.undo_ops(log_id)]
+        except Busy:
+            return None
+        if not ops or any(self.op_key(o) not in real for o in ops):
+            return None
+        text = line[0]
+        text = text[7:-1] if text.startswith("undid \u201c") and text.endswith("\u201d") else text
+        return "undid \u201c%s\u201d" % (text if len(text) < 200 else text[:198] + "\u2026")
+
+    def op_key(self, op):
+        """What a change does, without what it was made on."""
+        return json.dumps({k: v for k, v in op.items() if k not in ("was", "seq") and v not in (None, False)}, sort_keys=True)
+
+    def undo_line(self, log_id, p):
+        ops = self.undo_ops(log_id)
+        out = self.submit(ops, p, undo=log_id)
+        if out.get("conflicts"):
+            out["ops"] = ops  # so the person can look at both versions and decide, like with any other change
+        return out
+
+    # ---- changes that wait for approval
+    def propose(self, ops, p, batch, macro, label):
+        lines, now = [], dt.datetime.now().isoformat(timespec="seconds")
+        for op in ops[:40]:
+            lines.append(describe(op, self.bp, old_value(self.state, op)))
+        self.daily_backup()
+        sheets = list(dict.fromkeys(self.op_sheet(op) for op in ops))
+        if batch:
+            self.db.execute("INSERT INTO batches (id, rev) VALUES (?, ?)", (batch, self.rev))
+        cur = self.db.execute("INSERT INTO proposals (at, who, pid, ops, sh, lines, label) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                              (now, p.name, p.pid, json.dumps(ops), json.dumps(sheets), json.dumps({"lines": lines, "more": max(0, len(ops) - 40)}), label or macro or ""))
+        self.db.commit()
+        return {"pending": cur.lastrowid}
+
+    def waiting(self, p, limit=200):
+        out = []
+        for r in self.db.execute("SELECT id, at, who, pid, sh, lines, label, status, by, done, note FROM proposals ORDER BY status='waiting' DESC, id DESC LIMIT ?", (limit,)).fetchall():
+            sheets = json.loads(r[4])
+            mine, may = r[3] == p.pid, all(p.level(s) >= APPROVE for s in sheets)
+            if mine or may:
+                d = json.loads(r[5])
+                out.append({"id": r[0], "at": r[1], "who": r[2], "mine": mine, "may": may, "sheets": sheets, "lines": d["lines"], "more": d["more"], "label": r[6], "status": r[7], "by": r[8], "done": r[9], "note": r[10]})
+        return out
+
+    def decide(self, pid, yes, p, note="", force=False):
+        r = self.db.execute("SELECT who, pid, ops, sh, status, label FROM proposals WHERE id=?", (pid,)).fetchone() if isinstance(pid, int) else None
+        if r is None:
+            raise Busy("That change isn't waiting any more.")
+        if r[4] != "waiting":
+            raise Busy("Someone has already decided about this change.")
+        sheets, mine = json.loads(r[3]), r[1] == p.pid
+        if not all(p.level(s) >= APPROVE for s in sheets) and not (mine and not yes):
+            raise Refused("You can't approve changes to %s." % ", ".join(str(s) for s in sheets))
+        out = {}
+        if yes:
+            out = self.apply(json.loads(r[2]), r[0], "approved-%d" % pid, macro="", suffix=" (approved by %s)" % p.name, force=force)
+            if out.get("conflicts"):
+                return out
+        self.db.execute("UPDATE proposals SET status=?, by=?, done=?, note=? WHERE id=?",
+                        ("yes" if yes else "back" if mine and not all(p.level(s) >= APPROVE for s in sheets) else "no", p.name, dt.datetime.now().isoformat(timespec="seconds"), str(note or "")[:300], pid))
+        self.db.commit()
+        return out
+
+    # ---- people and access
+    def person(self, pid):
+        r = self.db.execute("SELECT id, name, role, active FROM people WHERE id=?", (pid,)).fetchone()
+        if r is None or not r[3]:
+            return None
+        if r[2] == "owner":
+            return Person(r[1], r[0], "owner", {}, True)
+        role = next((x for x in self.roles["roles"] if x["id"] == r[2]), None)
+        return Person(r[1], r[0], r[2], dict(role["sheets"]) if role else {})
+
+    def token(self, pid):
+        r = self.db.execute("SELECT hash FROM people WHERE id=? AND active=1", (pid,)).fetchone()
+        return hmac.new(self.secret.encode(), ("%s|%s" % (pid, r[0])).encode(), hashlib.sha256).hexdigest() if r else None
+
+    def sign_in(self, address, name, code):
+        """The person with this name and code; None when it isn't right; raises when there were too many tries."""
+        with LOCK:
+            r = self.db.execute("SELECT id, name, salt, hash FROM people WHERE active=1").fetchall()
+        hit = next((x for x in r if x[1].casefold() == str(name or "").strip().casefold()), None)
+        ok = right_code(address, code_hash(code or "", hit[2]) if hit else "x", hit[3] if hit else "y")
+        if ok is None:
+            raise Busy(TOO_MANY)
+        return hit[0] if ok else None
+
+    def team(self):
+        return [{"id": r[0], "name": r[1], "role": r[2], "active": bool(r[3])} for r in self.db.execute("SELECT id, name, role, active FROM people ORDER BY made, name").fetchall()]
+
+    def save_roles(self):
+        self.put("roles", json.dumps(self.roles))
+
+    def note(self, who, text):
+        """A line in the history about the app itself (people, guards), seen by whoever sees everything."""
+        self.db.execute("INSERT INTO log (rev, at, who, text, kind) VALUES (?, ?, ?, ?, 'set-up')", (self.rev, dt.datetime.now().isoformat(timespec="seconds"), who, text))
+
+    def set_person(self, d, by):
+        """Add or change someone. There is always at least one owner who can get in."""
+        name, role, pid = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:40], d.get("role"), d.get("id")
+        if len(name) < 2:
+            raise Busy("Give a name of at least 2 letters.")
+        if role != "owner" and role not in [r["id"] for r in self.roles["roles"]]:
+            raise Busy("Choose what this person may do.")
+        same = self.db.execute("SELECT id, name FROM people").fetchall()
+        if any(n.casefold() == name.casefold() and i != pid for i, n in same):
+            raise Busy("There is already someone called %s. Names have to be different, because people sign in with them." % name)
+        have = self.db.execute("SELECT name, role, active FROM people WHERE id=?", (pid,)).fetchone() if pid else None
+        if pid and not have:
+            raise Busy("That person isn't in the list any more.")
+        code, active = str(d.get("code") or "").strip(), 1 if d.get("active", True) else 0
+        if (not have or code) and len(code) < 4:
+            raise Busy("The code needs at least 4 characters.")
+        if have and have[1] == "owner" and (role != "owner" or not active) and self.db.execute("SELECT COUNT(*) FROM people WHERE role='owner' AND active=1 AND id!=?", (pid,)).fetchone()[0] == 0:
+            raise Busy("%s is the only owner. Make someone else an owner first, or nobody could manage the app." % have[0])
+        salt = secrets.token_hex(16)
+        if have:
+            self.db.execute("UPDATE people SET name=?, role=?, active=? WHERE id=?", (name, role, active, pid))
+            if code:
+                self.db.execute("UPDATE people SET salt=?, hash=? WHERE id=?", (salt, code_hash(code, salt), pid))
+        else:
+            pid = secrets.token_hex(5)
+            self.db.execute("INSERT INTO people (id, name, role, salt, hash, active, made) VALUES (?, ?, ?, ?, ?, ?, ?)", (pid, name, role, salt, code_hash(code, salt), active, dt.datetime.now().isoformat()))
+        if by:
+            title = "owner" if role == "owner" else next(r["name"] for r in self.roles["roles"] if r["id"] == role)
+            self.note(by, "%s %s (%s)%s" % ("changed" if have else "added", name, title, "" if active else ", who can't sign in any more"))
+        self.db.commit()
+        return pid
+
+    def set_role(self, d, by):
+        name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:40]
+        if len(name) < 2:
+            raise Busy("Give this kind of access a name.")
+        if any(r["name"].casefold() == name.casefold() and r["id"] != d.get("id") for r in self.roles["roles"]) or name.casefold() == "owner":
+            raise Busy("There is already one called %s." % name)
+        given, sheets = d.get("sheets") if isinstance(d.get("sheets"), dict) else {}, {}
+        for s in self.state["sheets"]:
+            lv = given.get(s)
+            sheets[s] = lv if isinstance(lv, int) and not isinstance(lv, bool) and NONE <= lv <= APPROVE else NONE
+        role = next((r for r in self.roles["roles"] if r["id"] == d.get("id")), None)
+        if role is None:
+            if len(self.roles["roles"]) >= 30:
+                raise Busy("That is a lot of kinds of access. Change one of the 30 there are.")
+            role = {"id": secrets.token_hex(4)}
+            self.roles["roles"].append(role)
+        role.update(name=name, sheets=sheets)
+        self.save_roles()
+        self.note(by, "changed what %s may see and change" % name)
+        self.db.commit()
+        return role["id"]
+
+    def drop_role(self, rid, by):
+        if self.db.execute("SELECT 1 FROM people WHERE role=?", (rid,)).fetchone():
+            raise Busy("People still have this access. Give them another one first.")
+        self.roles["roles"] = [r for r in self.roles["roles"] if r["id"] != rid]
+        self.save_roles()
+        self.db.commit()
+
+    def start_people(self, name, code):
+        """Switch access on: the person who does it becomes the owner in the same step, so nobody is locked out."""
+        if self.roles["on"]:
+            raise Busy("People and access is already on.")
+        names = list(self.state["sheets"])
+        if not self.roles["roles"]:
+            self.roles["roles"] = [{"id": "team", "name": "Team", "sheets": {s: EDIT for s in names}}, {"id": "viewer", "name": "Viewer", "sheets": {s: SEE for s in names}}]
+        try:
+            hit = self.db.execute("SELECT id FROM people WHERE name=? COLLATE NOCASE", (str(name or "").strip(),)).fetchone()
+            pid = self.set_person({"id": hit[0] if hit else None, "name": name, "role": "owner", "code": code, "active": True}, None)
+        except Busy:
+            self.db.rollback()
+            raise
+        self.roles["on"] = True
+        self.save_roles()
+        self.note(str(name).strip(), "switched on People and access")
+        self.db.commit()
+        return pid
+
+    def stop_people(self, who):
+        self.roles["on"] = False
+        self.save_roles()
+        self.note(who, "switched off People and access: everyone who can open the app sees and changes everything")
+        self.db.commit()
+
+    # ---- what a person gets to see
+    def view(self, p, state=None):
+        state = self.state if state is None else state
+        if p.levels is None or p.owner:
+            return state
+        out = {"rev": state.get("rev", 0), "sheets": {}, "tables": {}}
+        for sn, sh in state["sheets"].items():
+            out["sheets"][sn] = {"cells": {a: bare(c) for a, c in sh["cells"].items()} if p.level(sn) >= SEE else {}}
+        for tn, tb in state.get("tables", {}).items():
+            if p.level(self.sheet_of.get(tn)) >= SEE:
+                out["tables"][tn] = {"rows": [{"id": r["id"], "c": [bare(c) for c in r["c"]]} for r in tb["rows"]]}
+        return out
+
+    def closed(self, p):
+        return [s for s in self.state["sheets"] if p.level(s) < SEE]
+
+    def bp_for(self, p):
+        """The workbook's description without what is on closed sheets (their names stay: formulas mention them)."""
+        closed, bp = set(self.closed(p)), dict(self.bp)
+        if not closed:
+            return bp
+        bp["sheets"] = [{"name": s["name"], "state": s.get("state"), "cells": {}, "locked": True} if s["name"] in closed else s for s in bp["sheets"]]
+        bp["tables"] = [{"name": t["name"], "sheet": t["sheet"], "ref": "A1", "columns": [], "locked": True} if t["sheet"] in closed else t for t in bp.get("tables", [])]
+        bp["vba"] = [dict(m, code="") if m.get("sheet") in closed else m for m in bp.get("vba") or []]
+        return bp
+
+    def may_read(self, p, sh, text=""):
+        """May this person read a line of the history? Lines without a sheet (restores, set-up, old ones) need a view of everything."""
+        if p.levels is None or p.owner:
+            return True
+        sheets = json.loads(sh) if sh else None
+        return all(s and p.level(s) >= SEE for s in sheets) if sheets else p.sees_all(self.state["sheets"])
+
+    def set_conf(self, body, who):
+        if "guards" in body:
+            new = clean_guards(body["guards"], self.bp)
+            on = lambda gs: {(g["tb"], g["col"], g["kind"]): g for g in gs if g["mode"] != "off"}
+            a, b = on(self.conf["guards"]), on(new)
+            self.conf["guards"] = new
+            said = {"warn": "warns", "stop": "refuses"}
+            for k in b:
+                if a.get(k) != b[k]:
+                    self.note(who, "input guard on %s \u203a %s: %s (%s)" % (k[0], k[1], said[b[k]["mode"]], k[2]))
+            for k in a:
+                if k not in b:
+                    self.note(who, "switched off the input guard on %s \u203a %s (%s)" % k)
+        if isinstance(body.get("forms"), dict):
+            cols, forms = columns_of(self.bp), {}
+            for tn, f in body["forms"].items():
+                if tn in cols and isinstance(f, dict):
+                    forms[tn] = {"cols": [c for c in f.get("cols") or [] if c in cols[tn]], "keep": [c for c in f.get("keep") or [] if c in cols[tn]]}
+            self.conf["forms"] = forms
+        self.put("conf", json.dumps(self.conf))
+        self.db.commit()
+
+    def conf_for(self, p):
+        seen = lambda tb: p.level(self.sheet_of.get(tb)) >= SEE
+        return {"guards": [g for g in self.conf["guards"] if seen(g["tb"])], "forms": {k: v for k, v in self.conf["forms"].items() if seen(k)}}
+
+    # ---- the week
+    def week(self, first, last, p):
+        """What happened between two days (both included), from the history this person may read."""
+        out = {"people": {}, "tables": {}, "days": {}, "macros": {}, "undone": 0, "restores": [], "lines": 0, "setup": []}
+        for at, who, text, sh, acts, kind in self.db.execute("SELECT at, who, text, sh, acts, kind FROM log WHERE at >= ? AND at < ? ORDER BY id", (first.isoformat(), (last + dt.timedelta(days=1)).isoformat())):
+            if not self.may_read(p, sh, text):
+                continue
+            if (kind or "") == "set-up":
+                out["setup"].append({"at": at, "who": who, "text": text})
+                continue
+            if (kind or "") == "restore" or text.startswith("put back "):
+                out["restores"].append({"at": at, "who": who, "text": text})
+            d = json.loads(acts) if acts else None
+            if d is None and not kind:  # a line from before counts were kept, or the 2nd line of a step
+                m = re.match(r"^(added a row to|deleted a row from|brought back a row in) (.+?)(?: \(|$)", text) if not sh else None
+                d = {m.group(2): [0, 0, 1] if m.group(1)[0] == "d" else [1, 0, 0]} if m else None
+            n = 0
+            for name, c in (d or {}).items():
+                have = out["tables"].setdefault(name, [0, 0, 0])
+                for i in range(3):
+                    have[i] += c[i]
+                    n += c[i]
+            out["lines"] += 1
+            w = out["people"].setdefault(who or "Someone", {"n": 0, "last": "", "days": {}})
+            w["n"], w["last"] = w["n"] + n, at
+            w["days"][at[:10]] = 1
+            out["days"][at[:10]] = out["days"].get(at[:10], 0) + n
+            if (kind or "").startswith("macro:"):
+                out["macros"][kind[6:]] = out["macros"].get(kind[6:], 0) + 1
+            out["undone"] += 1 if kind == "undo" else 0
+        out["people"] = sorted([{"name": k, "n": v["n"], "last": v["last"], "days": len(v["days"])} for k, v in out["people"].items()], key=lambda x: -x["n"])
+        return out
+
+    def copy_near(self, day):
+        """The daily copy that shows how things were on this day: its own, else the first one after it."""
+        days = sorted(x["day"] for x in self.copies() if x["kind"] == "day")
+        return next((d for d in days if d >= day.isoformat()), None)
+
+    def deleted(self, p, limit=100):
         rows = self.db.execute("SELECT id, at, who, tb, row, cols FROM trash WHERE back=0 ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        rows = [r for r in rows if p.level(self.sheet_of.get(r[3])) >= SEE]
         return [{"id": r[0], "at": r[1], "who": r[2], "tb": r[3], "row": row_label(json.loads(r[4]), r[3], json.loads(r[5] or "null"))} for r in rows]
 
-    def bring_back(self, tid, who):
-        r = self.db.execute("SELECT tb, pos, cols, row, back FROM trash WHERE id=?", (tid,)).fetchone()
+    def bring_back(self, tid, p):
+        who, r = p.name, self.db.execute("SELECT tb, pos, cols, row, back FROM trash WHERE id=?", (tid,)).fetchone()
+        if r is not None and p.level(self.sheet_of.get(r[0])) < EDIT:
+            raise Refused("You can't bring rows back in this table.")
         if r is None or r[4]:
             raise Busy("That row has already been brought back.")
         tb, row, cols = self.state.get("tables", {}).get(r[0]), json.loads(r[3]), json.loads(r[2] or "null")
@@ -775,23 +1427,32 @@ class Store(object):
             tb["rows"].insert(min(r[1], len(tb["rows"])), row)
             self.rev += 1
             self.db.execute("UPDATE trash SET back=1 WHERE id=?", (tid,))
-            self.db.execute("INSERT INTO log (rev, at, who, text, tb, rid) VALUES (?, ?, ?, ?, ?, ?)",
-                            (self.rev, dt.datetime.now().isoformat(timespec="seconds"), who, "brought back a row in %s (%s)" % (r[0], row_label(row, r[0])), r[0], row["id"]))
+            cur = self.db.execute("INSERT INTO log (rev, at, who, text, tb, rid, sh, acts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                  (self.rev, dt.datetime.now().isoformat(timespec="seconds"), who, "brought back a row in %s (%s)" % (r[0], row_label(row, r[0])), r[0], row["id"],
+                                   json.dumps([self.sheet_of.get(r[0])]), json.dumps({r[0]: [1, 0, 0]})))
+            self.db.execute("INSERT INTO edits (log_id, t, sh, tb, rid, new) VALUES (?, 'radd', ?, ?, ?, ?)", (cur.lastrowid, self.sheet_of.get(r[0]), r[0], row["id"], json.dumps({"row": row})))
+            self.db.execute("UPDATE edits SET undone=? WHERE t='rdel' AND undone=0 AND tb=? AND rid=?", (cur.lastrowid, r[0], row["id"]))
             self.save()
         except Exception:
             self.undo(before)
             raise
         return {"tb": r[0], "id": row["id"]}
 
-    def log(self, limit, tb=None, rid=None, who=None, q=None):
-        """The latest changes, newest first; optionally one table's row, one person, or text containing q."""
+    def log(self, limit, p, tb=None, rid=None, who=None, q=None, sheet=None, a=None):
+        """The latest changes, newest first; optionally one row, one cell, one sheet, one person, or text containing q."""
         where, args = [], []
-        if tb:
+        if tb and rid:
+            where.append("((tb = ? AND rid = ?) OR id IN (SELECT log_id FROM edits WHERE tb = ? AND rid = ?))")
+            args += [tb, rid, tb, rid]
+        elif tb:
             where.append("tb = ?")
             args.append(tb)
-        if rid:
-            where.append("rid = ?")
-            args.append(rid)
+        if sheet and a:
+            where.append("(id IN (SELECT log_id FROM edits WHERE t = 'cell' AND sh = ? AND a = ?) OR (sh IS NULL AND instr(text, ?) > 0))")
+            args += [sheet, a, " %s!%s " % (sheet, a)]
+        elif sheet:
+            where.append("(id IN (SELECT log_id FROM edits WHERE sh = ?) OR (sh IS NULL AND instr(text, ?) > 0))")
+            args += [sheet, " %s!" % sheet]
         if who:
             where.append("who = ?")
             args.append(who)
@@ -799,22 +1460,56 @@ class Store(object):
             where.append("(text LIKE ? ESCAPE '\\' OR who LIKE ? ESCAPE '\\')")
             like = "%" + re.sub(r"([%_\\])", r"\\\1", q) + "%"
             args += [like, like]
-        sql = ("SELECT rev, at, who, text, tb, rid, (SELECT t.id FROM trash t WHERE t.back=0 AND t.rev=log.rev AND t.tb=log.tb AND t.rid=log.rid) FROM log"
-               + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT ?")
-        rows = self.db.execute(sql, args + [limit]).fetchall()
-        return [{"rev": r[0], "at": r[1], "who": r[2], "text": r[3], "tb": r[4], "rid": r[5], "back": r[6]} for r in rows]
+        sql = ("SELECT id, rev, at, who, text, tb, rid, sh, kind, (SELECT t.id FROM trash t WHERE t.back=0 AND t.rev=log.rev AND t.tb=log.tb AND t.rid=log.rid), "
+               "(SELECT COUNT(*) FROM edits e WHERE e.log_id=log.id), (SELECT MAX(undone) FROM edits e WHERE e.log_id=log.id) FROM log"
+               + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC")
+        out = []
+        for r in self.db.execute(sql, args):
+            if not self.may_read(p, r[7], r[4]):
+                continue
+            may = r[10] and not r[11] and all(p.level(s) >= ASK for s in json.loads(r[7] or "[]"))
+            out.append({"n": r[0], "rev": r[1], "at": r[2], "who": r[3], "text": r[4], "tb": r[5], "rid": r[6], "back": r[9] if p.level(self.sheet_of.get(r[5])) >= EDIT else None, "kind": r[8] or "",
+                        "undo": r[10] if may else 0, "undone": bool(r[11])})
+            if len(out) >= limit:
+                break
+        return out
 
-    def people(self):
+    def step(self, log_id, p):
+        """Everything one line of the history did, for macros and big pastes."""
+        r = self.db.execute("SELECT sh, text FROM log WHERE id=?", (log_id,)).fetchone()
+        if r is None or not self.may_read(p, r[0], r[1]):
+            raise Busy("That line isn't in the history any more.")
+        cols, out = columns_of(self.bp), []
+        for t, sh, tb, rid, col, a, old, new in self.db.execute("SELECT t, sh, tb, rid, col, a, old, new FROM edits WHERE log_id=? ORDER BY id LIMIT 500", (log_id,)):
+            old, new = json.loads(old or "null"), json.loads(new or "null")
+            op = {"t": t, "tb": tb, "id": rid, "s": sh, "a": a}
+            row = next((x for x in self.state.get("tables", {}).get(tb, {"rows": []})["rows"] if x["id"] == rid), None) if tb else None
+            if t in ("rset", "cell"):
+                kind = col_type(tb, col) if tb else ""
+                say = lambda c: nice(cell_text(c), kind)
+                out.append({"row": row_label(row, tb) if row else "", "text": "%s: %s \u2192 %s" % (col or "%s!%s" % (sh, a), say(old), say(new))})
+            elif t == "radd":
+                out.append({"row": row_label((new or {}).get("row") or {}, tb), "text": "added to %s" % tb})
+            elif t == "rdel":
+                out.append({"row": row_label((old or {}).get("row") or {}, tb), "text": "deleted from %s" % tb})
+            else:
+                out.append({"row": "", "text": describe(op, self.bp)})
+        return out
+
+    def people(self, p):
         """Everyone who has changed something (for the Activity list's filter)."""
+        if p.levels is not None and not p.sees_all(self.state["sheets"]):
+            return sorted(set(x["who"] for x in self.log(500, p) if x["who"]))
         return [r[0] for r in self.db.execute("SELECT who FROM log GROUP BY who ORDER BY MAX(id) DESC LIMIT 60").fetchall() if r[0]]
 
-    def log_csv(self):
+    def log_csv(self, p):
         out = io.StringIO()
         w = csv.writer(out)
         w.writerow(["When", "Who", "Change", "Table", "Row id"])
-        for r in self.db.execute("SELECT at, who, text, tb, rid FROM log ORDER BY id DESC LIMIT 50000"):
-            w.writerow([x if x is not None else "" for x in r])
-        return ("﻿" + out.getvalue()).encode("utf-8")
+        for r in self.db.execute("SELECT at, who, text, tb, rid, sh FROM log ORDER BY id DESC LIMIT 50000"):
+            if self.may_read(p, r[5], r[2]):
+                w.writerow([x if x is not None else "" for x in r[:5]])
+        return ("\ufeff" + out.getvalue()).encode("utf-8")
 
 
 # --------------------------------------------------------------------------------------------- Excel export
@@ -838,8 +1533,17 @@ def file_formula(f, table=None):
     return "".join(out)
 
 
-def export_xlsx(state, bp):
+def export_xlsx(state, bp, closed=()):
+    """The workbook as an .xlsx file. closed: sheets that stay out; a formula that needs one becomes NA() (#N/A in Excel)."""
     styles = bp.get("styles") or []
+    if closed:
+        no = closed_words(bp, closed)
+        safe = lambda f: "NA()" if touches(f, *no) else f
+        cells = lambda cs: {a: dict(c, f=safe(c["f"])) if c.get("f") else c for a, c in cs.items()}
+        state = {"sheets": {n: {"cells": cells(s["cells"])} for n, s in state["sheets"].items() if n not in closed},
+                 "tables": {n: {"rows": [{"id": r["id"], "c": [dict(c, f=safe(c["f"])) if c and c.get("f") else c for c in r["c"]]} for r in t["rows"]]} for n, t in state.get("tables", {}).items()}}
+        bp = dict(bp, sheets=[s for s in bp["sheets"] if s["name"] not in closed], names=[n for n in bp.get("names", []) if not touches(n.get("ref"), *no)],
+                  tables=[dict(t, columns=[dict(c, calc=safe(c["calc"])) if c.get("calc") else c for c in t["columns"]]) for t in bp.get("tables", []) if t["sheet"] not in closed])
     fmts, xfs = {}, [(0, False)]
 
     def xf(fmt, bold=False):
@@ -974,7 +1678,7 @@ def export_xlsx(state, bp):
     rels.append('<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>' % (n + 2))
     z.writestr("xl/sharedStrings.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="%d" uniqueCount="%d">%s</sst>'
                % (len(strings), len(strings), "".join('<si><t xml:space="preserve">%s</t></si>' % escape(x) for x in strings)))
-    names = "".join('<definedName name="%s">%s</definedName>' % (escape(x["name"]), escape(x["ref"])) for x in bp.get("names", []) if not x.get("scope"))
+    names = "".join('<definedName name="%s"%s>%s</definedName>' % (escape(x["name"]), ' hidden="1"' if x.get("hidden") else "", escape(x["ref"])) for x in bp.get("names", []) if not x.get("scope"))
     z.writestr("xl/workbook.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
                '<sheets>%s</sheets>%s<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>' % ("".join(sheets_xml), "<definedNames>%s</definedNames>" % names if names else ""))
     z.writestr("xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(rels) + "</Relationships>")
@@ -997,6 +1701,573 @@ def export_xlsx(state, bp):
                + "".join(ct_tables) + "</Types>")
     z.close()
     return out.getvalue()
+
+
+# --------------------------------------------------------------------------------------------- working in Excel and back
+# A file made here carries a hidden "Row id" column in every table and a hidden name with a token. The token leads to what
+# was in the file when it was made, so what comes back is compared with that, never with a guess: only what somebody
+# changed in Excel becomes a change here, and it goes through the same checks as any other one (submit).
+WORK_NAME, ROW_ID = "SheetsmithCopy", "Row id"
+MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+DATE_IDS = set(range(14, 23)) | set(range(45, 48))
+THIS_LONG = re.compile(r"([A-Za-z_\\][\w.]*)?\[\[#This Row\],\s*\[((?:[^\]']|'.)*)\]\]", re.I)
+
+
+def dateish(code):
+    return bool(re.search(r"[dmyhs]", re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", code or "").lower())) and "general" not in (code or "").lower()
+
+
+def app_formula(f, table=None):
+    """A formula from a file, the way the app writes it."""
+    parts = re.split(r'("(?:[^"]|"")*")', f)
+    for i in range(0, len(parts), 2):
+        x = re.sub(r"_xlfn\.|_xlws\.|_xlpm\.", "", parts[i])
+        parts[i] = THIS_LONG.sub(lambda m: "%s[@[%s]]" % ("" if not m.group(1) or (table and m.group(1).casefold() == table.casefold()) else m.group(1), m.group(2)), x)
+    return "".join(parts)
+
+
+def formula_key(f, row, table=None):
+    """The same for two ways of writing one formula, and for the same formula one row further."""
+    out = []
+    for i, x in enumerate(re.split(r'("(?:[^"]|"")*")', shift_formula(app_formula(f, table), 200000 - row, 0))):
+        if not i % 2:
+            x = THIS_ROW.sub(lambda m: "%s[@%s]" % ("" if not m.group(1) or (table and m.group(1).casefold() == table.casefold()) else m.group(1), m.group(2) if m.group(2) is not None else m.group(3)), x)
+            x = re.sub(r"(?<![\w.])\d*\.\d+(?:E[+-]?\d+)?", lambda m: repr(float(m.group(0))), x, flags=re.I)
+            x = re.sub(r"[\s']", "", x).upper()
+        out.append(x)
+    return "".join(out)
+
+
+def read_book(data):
+    """The cells, tables and token of an .xlsx file."""
+    import xml.etree.ElementTree as ET
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        if sum(i.file_size for i in z.infolist()) > 400 * 1024 * 1024:
+            raise Busy("This file is too big to read back.")
+        names = set(z.namelist())
+
+        def xml(path):
+            raw = z.read(path)
+            if b"<!DOCTYPE" in raw[:2000]:
+                raise ValueError("doctype")
+            return ET.fromstring(raw)
+
+        def rels(path):
+            head, tail = path.rsplit("/", 1)
+            p = "%s/_rels/%s.rels" % (head, tail)
+            out = {}
+            for r in xml(p) if p in names else []:
+                t = r.get("Target") or ""
+                if r.get("TargetMode") != "External":
+                    out[r.get("Id")] = t[1:] if t.startswith("/") else os.path.normpath(head + "/" + t).replace("\\", "/")
+            return out
+
+        text = lambda el: re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m.group(1), 16)), "".join((t.text or "") for t in ([x for x in el.findall(MAIN + "t")] + [x for r in el.findall(MAIN + "r") for x in r.findall(MAIN + "t")]))).replace("\r\n", "\n").replace("\r", "\n")
+        wb, links = xml("xl/workbook.xml"), rels("xl/workbook.xml")
+        strings = [text(si) for si in xml("xl/sharedStrings.xml")] if "xl/sharedStrings.xml" in names else []
+        dates = {}
+        if "xl/styles.xml" in names:
+            st = xml("xl/styles.xml")
+            codes = {int(n.get("numFmtId")): n.get("formatCode") or "" for n in st.iter(MAIN + "numFmt")}
+            xfs = st.find(MAIN + "cellXfs")
+            for i, x in enumerate(xfs if xfs is not None else []):
+                n = int(x.get("numFmtId") or 0)
+                if n in DATE_IDS or dateish(codes.get(n)):
+                    dates[i] = codes.get(n) or ("yyyy-mm-dd hh:mm" if n == 22 else "hh:mm" if n in (18, 19, 20, 21, 45, 46, 47) else "yyyy-mm-dd")
+        out = {"token": "", "by": "", "sheets": {}, "tables": {}, "extras": []}
+        for n in wb.iter(MAIN + "definedName"):
+            if n.get("name") == WORK_NAME:
+                out["token"] = re.sub(r"[^0-9a-f]", "", n.text or "")
+        if "docProps/core.xml" in names:
+            for el in xml("docProps/core.xml"):
+                if el.tag.endswith("}lastModifiedBy"):
+                    out["by"] = re.sub(r"[\x00-\x1f]", "", el.text or "").strip()[:40]
+        for kind, word in (("xl/charts/", "a chart"), ("xl/media/", "a picture"), ("xl/pivotTables/", "a pivot table"), ("xl/threadedComments/", "comments"), ("xl/comments", "notes on cells"), ("xl/vbaProject", "macros")):
+            if any(n.startswith(kind) for n in names):
+                out["extras"].append(word)
+        for s in wb.iter(MAIN + "sheet"):
+            path = links.get(s.get(REL + "id"))
+            if path not in names or "/worksheets/" not in path:
+                continue
+            root, cells, shared, r = xml(path), {}, {}, 0
+            for row in root.iter(MAIN + "row"):
+                r, c = int(row.get("r") or r + 1), 0
+                for el in row.findall(MAIN + "c"):
+                    p = parse_ref(el.get("r"))
+                    c = p[1] if p else c + 1
+                    f, v, t = el.find(MAIN + "f"), el.find(MAIN + "v"), el.get("t")
+                    cell = {}
+                    if f is not None:
+                        src = f.text or ""
+                        if f.get("t") == "shared":
+                            if src:
+                                shared[f.get("si")] = (src, r, c)
+                            elif f.get("si") in shared:
+                                m = shared[f.get("si")]
+                                src = shift_formula(m[0], r - m[1], c - m[2])
+                        if src:
+                            cell = {"f": src}
+                    if not cell and t == "inlineStr" and el.find(MAIN + "is") is not None:
+                        cell = {"v": text(el.find(MAIN + "is"))}
+                    elif not cell and v is not None and v.text is not None:
+                        if t == "s":
+                            cell = {"v": strings[int(v.text)]}
+                        elif t == "b":
+                            cell = {"v": v.text.strip() == "1"}
+                        elif t in ("str", "e", "d"):
+                            cell = {"v": v.text}
+                        else:
+                            n = float(v.text)
+                            cell = {"v": int(n) if n == int(n) and abs(n) < 1e15 else n}
+                    if cell and cell.get("v") != "":
+                        if is_num(cell.get("v")) and int(el.get("s") or 0) in dates:
+                            cell["z"] = dates[int(el.get("s") or 0)]
+                        cells[(r, c)] = cell
+            for path2 in rels(path).values():
+                if "/tables/" in path2 and path2 in names:
+                    t = xml(path2)
+                    a = parse_area(t.get("ref"))
+                    if a:
+                        out["tables"][t.get("displayName") or t.get("name")] = {"sheet": s.get("name"), "area": a, "totals": int(t.get("totalsRowCount") or 0), "cols": [
+                            re.sub(r"_x([0-9A-Fa-f]{4})_", lambda m: chr(int(m.group(1), 16)), x.get("name") or "") for x in t.iter(MAIN + "tableColumn")]}
+            out["sheets"][s.get("name")] = cells
+        return out
+    except Busy:
+        raise
+    except (zipfile.BadZipFile, KeyError, ValueError, IndexError, TypeError, SyntaxError, OverflowError, RuntimeError, NotImplementedError) as e:  # ET.ParseError is a SyntaxError
+        print("  An Excel file couldn't be read: %r" % e)
+        raise Busy("This file can't be read. Save it in Excel as an ordinary workbook (.xlsx, without a password) and try again.")
+
+
+def lay_out(book, bp, before=None):
+    """A read file as rows with their ids and loose cells. before: how the same copy looked the last time it came in, for
+    rows that were new then (they have no id in the file)."""
+    out, notes = {"tables": {}, "sheets": {}}, []
+    names, inside = {t["name"].casefold(): t for t in bp.get("tables", [])}, {}
+    for tn, t in book["tables"].items():
+        a = t["area"]
+        inside.setdefault(t["sheet"], []).append(a)
+        mine = names.get(tn.casefold())
+        if not mine or ROW_ID not in t["cols"]:
+            continue
+        cells, idc = book["sheets"].get(t["sheet"], {}), a[1] + t["cols"].index(ROW_ID)
+        low, rows, taken = [c.casefold() for c in t["cols"]], [], set()
+        where = [a[1] + low.index(c["name"].casefold()) if c["name"].casefold() in low else None for c in mine["columns"]]
+        for r in range(a[0] + 1, a[2] + 1 - t["totals"]):
+            c = []
+            for x in where:
+                cell = dict(cells.get((r, x)) or {}) if x else {}
+                if cell.get("f"):
+                    cell = {"f": app_formula(cell["f"], mine["name"]), "k": formula_key(cell["f"], r, mine["name"])}
+                c.append(cell)
+            rid = str((cells.get((r, idc)) or {}).get("v") or "")
+            if not rid and not any(x.get("v") is not None or (x.get("f") and not mine["columns"][i].get("calc")) for i, x in enumerate(c)):
+                continue  # an empty line in the table
+            if rid in taken:
+                rid = ""  # a row copied in Excel, with its hidden id: the copy is a new row
+            taken.add(rid)
+            rows.append({"id": rid, "r": r, "c": c})
+        old = [x for x in ((before or {}).get("tables", {}).get(mine["name"]) or {"rows": []})["rows"] if x.get("new") and x["id"] not in taken]
+        for exact in (True, False):
+            for row in rows:
+                if not row["id"]:
+                    hit = next((x for x in old if (all(same_cell(p, q) for p, q in zip(x["c"], row["c"])) if exact else x["r"] == row["r"])), None)
+                    if hit:
+                        old.remove(hit)
+                        row["id"], row["new"] = hit["id"], True
+        out["tables"][mine["name"]] = {"rows": rows, "gone": [c["name"] for c, x in zip(mine["columns"], where) if x is None],
+                                       "more": [c for c in t["cols"] if c != ROW_ID and c.casefold() not in [x["name"].casefold() for x in mine["columns"]]], "end": a[2], "count": a[2] - a[0] - t["totals"]}
+    for sn, cells in book["sheets"].items():
+        out["sheets"][sn] = {}
+        for (r, c), cell in cells.items():
+            if not any(a[0] <= r <= a[2] and a[1] <= c <= a[3] for a in inside.get(sn, [])):
+                out["sheets"][sn][col_letters(c) + str(r)] = {"f": app_formula(cell["f"]), "k": formula_key(cell["f"], 1)} if cell.get("f") else cell
+    return out
+
+
+def same_cell(a, b, loose=False):
+    """Two cells from files. loose: rows were added or removed in Excel, which moves the row numbers in formulas by itself."""
+    a, b = a or {}, b or {}
+    if a.get("f") or b.get("f"):
+        if not (a.get("f") and b.get("f")):
+            return False
+        return a["k"] == b["k"] or (loose and re.sub(r"\d+", "#", a["k"]) == re.sub(r"\d+", "#", b["k"]))
+    return same_value({"v": a.get("v")}, {"v": b.get("v")})
+
+
+def work_diff(base, now, known, bp):
+    """What somebody did in Excel: a list of changes, and what can't be taken over (in sentences)."""
+    ops, notes, sheet_of = [], [], {t["name"]: t["sheet"] for t in bp.get("tables", [])}
+    moved, grew = {}, set()
+    plain = lambda c: {k: c[k] for k in ("v", "f", "z") if c.get(k) is not None}
+    for t in bp.get("tables", []):
+        tn, a = t["name"], base["tables"].get(t["name"])
+        if not a:
+            continue
+        b = now["tables"].get(tn)
+        if not b:
+            notes.append("The table %s isn't in the file any more, or lost its hidden \u201c%s\u201d column, so nothing about it was taken over." % (tn, ROW_ID))
+            continue
+        if a["count"] != b["count"]:
+            moved.setdefault(t["sheet"], []).append((a["end"], b["end"] - a["end"]))
+            grew.add(tn)
+    for t in bp.get("tables", []):
+        tn, a, b = t["name"], base["tables"].get(t["name"]), now["tables"].get(t["name"])
+        if not a or not b:
+            continue
+        gone = [c for c in b["gone"] if c not in a["gone"]]
+        if gone:
+            notes.append("In %s these columns are missing or have another name, so they were left alone: %s." % (tn, ", ".join(gone)))
+        if [c for c in b["more"] if c not in a["more"]]:
+            notes.append("%s has new columns the app doesn't know: %s. They stay in the file only." % (tn, ", ".join(c for c in b["more"] if c not in a["more"])))
+        was, seen, prev = {r["id"]: r for r in a["rows"]}, set(), None
+        calc = [formula_key(c["calc"], (parse_area(t["ref"]) or (0,))[0] + (1 if t.get("header", True) else 0), tn) if c.get("calc") else None for c in t["columns"]]
+        kn = known["tables"].setdefault(tn, {})
+        for r in b["rows"]:
+            old = was.get(r["id"]) if r["id"] else None
+            if old is None:
+                if r["id"] and r["id"] in kn:
+                    continue
+                r["id"], r["new"] = "x" + secrets.token_hex(6), True
+                cells = [None if not plain(c) or (c.get("k") and c["k"] == k) else plain(c) for c, k in zip(r["c"], calc)]
+                if any(cells):
+                    ops.append({"t": "radd", "tb": tn, "id": r["id"], "c": cells, "after": prev})
+            else:
+                seen.add(r["id"])
+                for ci, (x, y) in enumerate(zip(old["c"], r["c"])):
+                    if t["columns"][ci]["name"] in b["gone"] or same_cell(x, y, bool(grew)):
+                        continue
+                    new = {} if calc[ci] and (not plain(y) or y.get("k") == calc[ci]) else plain(y)
+                    if calc[ci] and not new and x.get("k") == calc[ci]:
+                        continue  # a calculated column that was emptied: the app calculates it anyway
+                    had = (kn.get(r["id"]) or [])[ci:ci + 1]
+                    if new.get("z") and dateish(t["columns"][ci].get("fmt")):
+                        new.pop("z")
+                    ops.append({"t": "rset", "tb": tn, "id": r["id"], "ci": ci, "v": new.get("v"), "f": new.get("f"), "z": new.get("z"), "was": (had[0] if had else None) or {}})
+            prev = r["id"]
+        for rid in was:
+            if rid not in seen:
+                ops.append({"t": "rdel", "tb": tn, "id": rid, "was": [x or {} for x in kn.get(rid) or []]})
+    for sh in bp["sheets"]:
+        sn = sh["name"]
+        a, b = base["sheets"].get(sn), now["sheets"].get(sn)
+        if a is None:
+            continue
+        if b is None:
+            notes.append("The sheet %s isn't in the file any more. Nothing on it was changed in the app." % sn)
+            continue
+        shifts, best = [0], None
+        if len(moved.get(sn, [])) == 1:
+            shifts.append(moved[sn][0][1])
+        for d in shifts:  # lines under a table may have moved with it, or not
+            line = moved[sn][0][0] if d else 0
+            put = {}
+            for x, c in b.items():
+                r, col = parse_ref(x)
+                put[col_letters(col) + str(r - d) if d and r > line + d else x] = c
+            diff = [x for x in set(a) | set(put) if not same_cell(a.get(x), put.get(x), bool(grew))]
+            if best is None or len(diff) < len(best[0]):
+                best = (diff, put, d)
+        diff, put, d = best
+        now["sheets"][sn] = put  # in the places the app knows
+        if diff and moved.get(sn) and (d or len(moved[sn]) > 1):
+            notes.append("Rows were added or removed in a table on %s and cells around it changed too. The app can't tell which cell is which there, so these were left alone: %s." % (sn, ", ".join(sorted(diff)[:8])))
+            continue
+        for x in sorted(diff, key=parse_ref):
+            new = plain(put.get(x) or {})
+            ops.append({"t": "cell", "s": sn, "a": x, "v": new.get("v"), "f": new.get("f"), "z": new.get("z"), "was": known["sheets"].get(sn, {}).get(x) or {}})
+    for sn in now["sheets"]:
+        if sn not in base["sheets"]:
+            notes.append("The sheet %s is new. It stays in the file only." % sn)
+    order = {"rdel": 0, "rset": 1, "cell": 2, "radd": 3}
+    return sorted(ops, key=lambda o: order[o["t"]]), notes
+
+
+class Work(object):
+    """Copies to work on in Excel, and the one file that stays in step."""
+
+    def __init__(self, store):
+        self.st, self.offers, self.root = store, {}, os.path.join(HERE, "Excel link")
+        title = re.sub(r"[^\w -]+", " ", (App.data.get("app") or {}).get("title") or "").strip()[:60] or "app"
+        self.path = os.path.join(self.root, title + ".xlsx")
+        self.link = json.loads(store.kv("excel") or "null") or {"on": False}
+        self.link.setdefault("say", "")
+        self.last, self.changed = None, 0
+        store.db.execute("CREATE TABLE IF NOT EXISTS works (n INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT UNIQUE, kind TEXT, at TEXT, data BLOB)")
+        store.db.commit()
+
+    # ---- making a file
+    def make(self, p, kind):
+        import zlib
+        st = self.st
+        closed, view = st.closed(p), st.view(p)
+        bp = json.loads(json.dumps({k: v for k, v in st.bp.items() if k != "vba"}))
+        tables, out_of = {}, []
+        for t in bp.get("tables", []):
+            rows, area = view.get("tables", {}).get(t["name"], {"rows": []})["rows"], parse_area(t["ref"])
+            if t["sheet"] in closed or not area:
+                continue
+            idc, sh = area[1] + len(t["columns"]), next(s for s in bp["sheets"] if s["name"] == t["sheet"])
+            busy = [parse_ref(a) for a in view["sheets"].get(t["sheet"], {"cells": {}})["cells"]]
+            free = not any(x and x[1] == idc and x[0] >= area[0] - 1 for x in busy) and not any(o is not t and o["sheet"] == t["sheet"] and parse_area(o["ref"]) and parse_area(o["ref"])[1] <= idc <= parse_area(o["ref"])[3] for o in bp["tables"]) \
+                and not any(m[1] <= idc <= m[3] for m in filter(None, (parse_area(x) for x in sh.get("merges") or []))) and ROW_ID not in [c["name"] for c in t["columns"]]
+            if not free:
+                out_of.append(t["name"])
+                tables[t["name"]] = {"rows": rows}
+                continue
+            n = len(t["columns"])
+            t["columns"].append({"name": ROW_ID})
+            sh.setdefault("colWidths", {})[col_letters(idc)] = 0
+            tables[t["name"]] = {"rows": [{"id": r["id"], "c": (list(r["c"]) + [None] * n)[:n] + [{"v": r["id"]}]} for r in rows]}
+        token = secrets.token_hex(12)
+        bp["names"] = list(bp.get("names") or []) + [{"name": WORK_NAME, "ref": '"%s"' % token, "hidden": True}]
+        data = export_xlsx({"sheets": view["sheets"], "tables": tables}, bp, closed)
+        pl = lambda c: {k: c[k] for k in ("v", "f") if k in c} if isinstance(c, dict) else None
+        known = {"tables": {tn: {r["id"]: [pl(c) for c in r["c"]] for r in tb["rows"]} for tn, tb in view.get("tables", {}).items()},
+                 "sheets": {sn: {a: pl(c) for a, c in s["cells"].items()} for sn, s in view["sheets"].items() if sn not in closed}}
+        blob = zlib.compress(json.dumps({"laid": lay_out(read_book(data), st.bp), "known": known}, separators=(",", ":")).encode(), 6)
+        st.db.execute("INSERT INTO works (token, kind, at, data) VALUES (?, ?, ?, ?)", (token, kind, dt.datetime.now().isoformat(timespec="seconds"), blob))
+        st.db.execute("DELETE FROM works WHERE kind=? AND n NOT IN (SELECT n FROM works WHERE kind=? ORDER BY n DESC LIMIT ?)", (kind, kind, 40 if kind == "link" else 200))
+        st.db.commit()
+        return data, token, out_of
+
+    def remembered(self, token):
+        import zlib
+        r = self.st.db.execute("SELECT data FROM works WHERE token=?", (token,)).fetchone() if token else None
+        return json.loads(zlib.decompress(r[0]).decode()) if r else None
+
+    # ---- a file coming back
+    def offer(self, data, p):
+        """What this file would change. Nothing is changed yet."""
+        book = read_book(data)
+        if not book["token"]:
+            raise Busy("This file doesn't come from this app's \u201cExcel copy to work on\u201d, so there is no telling what you changed. Download one and make your changes there.")
+        with LOCK:
+            mem = self.remembered(book["token"])
+            if not mem:
+                raise Busy("This copy is from another app, or so old that the app doesn't remember what was in it. Download a new one and bring your changes over.")
+            laid = lay_out(book, self.st.bp, mem["laid"])
+            ops, notes = work_diff(mem["laid"], laid, mem["known"], self.st.bp)
+            if len(ops) > 20000:
+                raise Busy("That is more than 20,000 changes at once. Bring them over in smaller parts.")
+            return {"token": book["token"], "by": book["by"], "laid": laid, "ops": ops, "notes": notes, "extras": book["extras"] + ["the sheet " + s for s in laid["sheets"] if s not in mem["laid"]["sheets"]]
+                    + ["new columns in " + tn for tn, t in laid["tables"].items() if t["more"]]}
+
+    def show(self, offer, p):
+        """An offer for the person who decides: what is new, and everything that needs a choice."""
+        st, ops = self.st, offer["ops"]
+        count = lambda t: sum(1 for o in ops if o["t"] in t)
+        guards, clash = st.guarded(ops), st.conflicts(ops)
+        for c in clash:
+            o = ops[c["i"]]
+            c["mine"] = {k: o.get(k) for k in ("v", "f")} if o["t"] != "rdel" else {"v": "(row deleted)"}
+            c["what"] = describe(dict(o), st.bp, NOTHING)
+            kind = col_type(o.get("tb"), (columns_of(st.bp).get(o.get("tb")) or [""] * 999)[c["ci"]]) if o.get("tb") and isinstance(c.get("ci"), int) and c["ci"] < len(columns_of(st.bp).get(o["tb"]) or []) else ""
+            c["say"] = [nice(cell_text(c["mine"]), kind), nice(cell_text(c.get("now")), kind) if c["kind"] != "gone" else "(row deleted)"]
+        return {"adds": count(("radd",)), "changes": count(("rset", "cell")), "deletes": count(("rdel",)), "notes": offer["notes"], "by": offer["by"],
+                "lines": [describe(o, st.bp, old_value(st.state, o)) for o in ops[:60]], "more": max(0, len(ops) - 60), "conflicts": clash, "guards": guards}
+
+    def take(self, offer, p, keep, who=None):
+        """Bring the changes in. keep: {number of a change: "app"} for the ones where the app's value stays."""
+        st, ops, now = self.st, [dict(o) for o in offer["ops"]], {}
+        drop = set(int(i) for i, v in (keep or {}).items() if v == "app")
+        for c in st.conflicts(ops):
+            if c["i"] in drop:
+                continue
+            if keep is None or str(c["i"]) not in keep:
+                return {"again": True}  # someone changed something in the meantime: look once more
+            if c["kind"] == "gone":
+                drop.add(c["i"])  # the row isn't there any more; it can be brought back from Backups first
+            else:
+                ops[c["i"]].pop("was", None)
+        for g in st.guarded(ops, sure=True):  # refused by an input guard: left out, a new row as a whole
+            drop.add(g["i"])
+        good = [o for i, o in enumerate(ops) if i not in drop]
+        out = {}
+        if good:
+            if len(good) > 200 or sum(1 for o in good if o["t"] == "rdel") > 20:
+                st.must_backup("kept")
+            out = st.submit(good, Person(who) if who else p, sure=True, suffix=" (in Excel)")
+            if out.get("conflicts") or out.get("guards"):
+                return {"again": True}
+        # the file as it is now is what the next save is compared with
+        import zlib
+        mem = self.remembered(offer["token"])
+        if mem:
+            tabs, sheets = st.state.get("tables", {}), st.state["sheets"]
+            pl = lambda c: {k: c[k] for k in ("v", "f") if k in c} if isinstance(c, dict) else None
+            rows = {tn: {r["id"]: r for r in t["rows"]} for tn, t in tabs.items()}
+            for o in offer["ops"]:
+                if o["t"] == "cell":
+                    mem["known"]["sheets"].setdefault(o["s"], {})[o["a"]] = pl(sheets[o["s"]]["cells"].get(o["a"]))
+                else:
+                    r = rows.get(o["tb"], {}).get(o["id"])
+                    have = mem["known"]["tables"].setdefault(o["tb"], {})
+                    if r is None:
+                        have.pop(o["id"], None)
+                    elif o["t"] == "rset" and o["id"] in have:
+                        have[o["id"]] = (have[o["id"]] + [None] * 500)[:max(len(have[o["id"]]), o["ci"] + 1)]
+                        have[o["id"]][o["ci"]] = pl(r["c"][o["ci"]] if o["ci"] < len(r["c"]) else None)
+                    else:
+                        have[o["id"]] = [pl(c) for c in r["c"]]
+            mem["laid"] = offer["laid"]
+            st.db.execute("UPDATE works SET data=? WHERE token=?", (zlib.compress(json.dumps(mem, separators=(",", ":")).encode(), 6), offer["token"]))
+            st.db.commit()
+        return dict(out, taken=len(good), left=len(drop))
+
+    # ---- the file that stays in step
+    def keep_link(self, **k):
+        self.link.update(k)
+        self.st.put("excel", json.dumps({x: v for x, v in self.link.items() if x != "offer"}))
+        self.st.db.commit()
+
+    def in_use(self):
+        """Excel puts a small ~$ file next to a workbook somebody has open."""
+        return os.path.exists(os.path.join(self.root, "~$" + os.path.basename(self.path))) or os.path.exists(os.path.join(self.root, "~$" + os.path.basename(self.path)[2:]))
+
+    def read_link(self):
+        try:
+            with open(self.path, "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def look(self):
+        """One turn: take in what was saved in Excel, then write the app's newest data, unless the file is open."""
+        with LOCK:
+            if not self.link["on"]:
+                return
+        try:
+            data = self.read_link()
+        except OSError:
+            with LOCK:
+                self.link["say"] = "busy"
+            return
+        mark = hashlib.sha256(data).hexdigest() if data is not None else None
+        with LOCK:
+            link = self.link
+            if not link["on"]:
+                return
+            if mark and mark != link.get("mark"):
+                if self.last != mark:  # still being saved? Look again in a moment
+                    self.last = mark
+                    return
+                if mark == link.get("held"):
+                    return
+                try:
+                    offer = self.offer(data, Person("Excel"))
+                except Busy as e:
+                    self.keep_link(held=mark, say="unreadable", why=str(e))
+                    return
+                link["offer"] = offer
+                show, n = self.show(offer, Person("Excel")), len(offer["ops"])
+                rows = sum(len(t["rows"]) for t in self.st.state.get("tables", {}).values())
+                if show["conflicts"] or show["guards"] or show["notes"] or n > 200 or show["deletes"] > max(5, rows * 0.3):
+                    self.keep_link(held=mark, say="decide")
+                    return
+                self.accept({})
+            self.write()
+
+    def accept(self, keep):
+        """Take in the file that is waiting (or, with nothing to decide, came in by itself)."""
+        link, data = self.link, self.read_link()
+        offer = link.get("offer")
+        mark = hashlib.sha256(data).hexdigest() if data else None
+        if not offer and data:  # after a restart
+            offer = link["offer"] = self.offer(data, Person("Excel"))
+        if not offer:
+            raise Busy("There is nothing waiting any more.")
+        out = self.take(offer, Person("Excel"), keep, who="Excel" + (" (%s)" % offer["by"] if offer["by"] else ""))
+        if out.get("again"):
+            self.keep_link(say="decide")
+            return out
+        link.pop("offer", None)
+        self.keep_link(mark=mark, held=None, rev=0, say="", why="", came=dt.datetime.now().isoformat(timespec="seconds"), by=offer["by"], extras=offer["extras"])
+        return out
+
+    def write(self, fresh=False):
+        link = self.link
+        if link.get("extras") and not fresh:
+            link["say"] = "extras"
+            return
+        if link.get("rev") == self.st.rev and link.get("epoch") == self.st.epoch and link.get("mark") and os.path.exists(self.path):
+            link["say"] = "open" if self.in_use() else "fresh"
+            return
+        if self.in_use():
+            link["say"] = "open"
+            return
+        if not fresh and link.get("rev") and time.time() - self.changed < 6:
+            return  # not after every single change
+        part = os.path.join(self.root, "writing.part")
+        try:
+            os.makedirs(self.root, exist_ok=True)
+            data, token, out_of = self.make(Person("Excel"), "link")
+            with open(part, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            now = self.read_link()
+            if now is not None and hashlib.sha256(now).hexdigest() != link.get("mark") and not fresh:
+                os.remove(part)
+                return  # saved in Excel this very moment: that comes in first
+            if self.in_use():
+                os.remove(part)
+                link["say"] = "open"
+                return
+            os.replace(part, self.path)
+        except OSError as e:
+            link["say"], link["why"] = ("open", "") if isinstance(e, PermissionError) and os.path.exists(self.path) else ("problem", str(e))
+            return
+        self.changed = time.time()
+        self.keep_link(mark=hashlib.sha256(data).hexdigest(), held=None, rev=self.st.rev, epoch=self.st.epoch, token=token, extras=[], out=out_of, say="fresh", why="", wrote=dt.datetime.now().isoformat(timespec="seconds"))
+
+    def fresh(self):
+        """Start with a new file; the one that is there keeps everything somebody made in it, under another name."""
+        if self.in_use():
+            raise Busy("The file is open in Excel. Save and close it there first.")
+        if os.path.exists(self.path):
+            base, n = os.path.splitext(self.path)[0], dt.datetime.now().strftime("%Y-%m-%d %H%M%S")
+            try:
+                os.rename(self.path, "%s (yours, %s).xlsx" % (base, n))
+            except OSError:
+                raise Busy("The file is in use. Save and close it in Excel first.")
+        self.link.pop("offer", None)
+        self.keep_link(mark=None, held=None, rev=0, extras=[])
+        self.write(fresh=True)
+
+    def run(self):
+        while True:
+            time.sleep(2.5)
+            try:
+                self.look()
+            except Exception as e:  # this thread has to stay alive; the page says what is wrong
+                print("  The Excel file: %r" % e)
+                with LOCK:
+                    self.link.update(say="problem", why=str(e))
+
+
+def excel_brief(p):
+    """For everyone's page: does the file need a decision?"""
+    link = App.work.link
+    return link["say"] if link["on"] and (p.levels is None or p.owner) and link["say"] in ("decide", "unreadable", "extras", "problem") else ""
+
+
+def excel_page(p):
+    w = App.work
+    mine = p.levels is None or p.owner
+    out = {"on": w.link["on"] and mine, "may": mine}
+    if mine and w.link["on"]:
+        out.update({k: w.link.get(k) for k in ("say", "why", "wrote", "came", "by", "extras", "out")}, path=w.path)
+        if w.link["say"] == "decide":
+            try:
+                if not w.link.get("offer"):
+                    w.link["offer"] = w.offer(w.read_link() or b"", p)
+                out["ask"] = w.show(w.link["offer"], p)
+            except (Busy, OSError) as e:
+                out["why"], out["say"] = str(e), "unreadable"
+    return out
 
 
 # --------------------------------------------------------------------------------------------- the web server
@@ -1031,6 +2302,7 @@ class App(object):
     html = b""
     data = {}
     store = None
+    work = None
     pin = ""
     owner = ""  # the owner code: asked before a backup is put back
     wrong = {}  # address -> times of wrong codes
@@ -1058,6 +2330,35 @@ def auth_token():
     return hmac.new(App.store.secret.encode(), (App.pin or "").encode(), hashlib.sha256).hexdigest()
 
 
+PAGES = {}  # the app's page, per kind of access
+
+
+def page_for(p):
+    """index.html as this person gets it. The file on disk holds the workbook's first data (so it also works on its own);
+    over the network it goes out without any data, and without what is on sheets this person may not see."""
+    st, app = App.store, App.data.get("app", {})
+    if p is None:
+        key = "gate"
+        d = {"gate": "person" if st.roles["on"] else "pin", "bp": {"sheets": [], "file": {}}, "meta": {}, "app": {k: app.get(k) for k in ("title", "subtitle", "color", "appId")}}
+    else:
+        closed = st.closed(p)
+        key = json.dumps(closed)
+        if key not in PAGES:
+            d = {k: v for k, v in App.data.items() if k != "seed"}
+            d["served"] = True
+            if closed:
+                d["bp"] = st.bp_for(p)
+                d["app"] = dict(app, screens=[x for x in app.get("screens", []) if x.get("sheet") not in closed], actions=[x for x in app.get("actions", []) if x.get("sheet") not in closed],
+                                guards=[])
+            elif "guards" in app:
+                d["app"] = dict(app, guards=[])  # the server has its own list by now
+    if key not in PAGES:
+        text = json.dumps(d, separators=(",", ":")).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029").encode("utf-8")
+        a = App.html.index(b'<script id="ss-data" type="application/json">') + len(b'<script id="ss-data" type="application/json">')
+        PAGES[key] = App.html[:a] + text + App.html[App.html.index(b"</script>", a):]
+    return PAGES[key]
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Sheetsmith/1"
 
@@ -1077,6 +2378,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def who(self):
+        if App.store.roles["on"]:
+            p = self.person()
+            return p.name if p else "Someone"
         from urllib.parse import unquote
         name = unquote(self.headers.get("X-Who") or "").strip()[:40]
         return re.sub(r"[\x00-\x1f]", "", name) or "Someone"
@@ -1091,7 +2395,44 @@ class Handler(BaseHTTPRequestHandler):
             CLIENTS.pop(k, None)
         return [{k: c[k] for k in ("id", "name", "s", "r")} for c in CLIENTS.values()]
 
-    def authed(self):
+    def person(self):
+        """Who is asking: with People and access on, the person this device is signed in as (None when it isn't)."""
+        if hasattr(self, "_p"):
+            return self._p
+        with LOCK:
+            if not App.store.roles["on"]:
+                self._p = Person(self.who()) if self.pin_ok() else None
+            else:
+                m = re.search(r"(?:^|;\s*)ss_me=([0-9a-f]+)\.([0-9a-f]+)", self.headers.get("Cookie") or "")
+                t = App.store.token(m.group(1)) if m else None
+                self._p = App.store.person(m.group(1)) if t and hmac.compare_digest(m.group(2), t) else None
+        return self._p
+
+    def on_server(self):
+        """Is this browser on the computer that runs the app? (Only there, or with the owner code, can access be switched on.)"""
+        ip = self.client_address[0].replace("::ffff:", "")
+        return not self.headers.get("X-Forwarded-For") and (ip.startswith("127.") or ip == "::1" or ip in lan_addresses())
+
+    def manager(self, p, body):
+        """May this person change how the app itself works? The owner; without People and access, whoever knows the owner code
+        (when there is one). Sends the answer itself when not."""
+        if App.store.roles["on"]:
+            if p.owner:
+                return True
+            self.send(403, {"error": "Only an owner of this app can change this."})
+            return False
+        if App.owner:
+            ok = right_code(self.client_address[0], body["owner"], App.owner) if body.get("owner") else False
+            if not ok:
+                self.send(403, {"owner": True, "error": TOO_MANY if ok is None else "That isn't the owner code." if body.get("owner") else "Only the owner can change this."})
+                return False
+        return True
+
+    def handle_one_request(self):
+        self.__dict__.pop("_p", None)  # a kept-open connection: ask again for every request
+        BaseHTTPRequestHandler.handle_one_request(self)
+
+    def pin_ok(self):
         if not App.pin:
             return True
         cookie = self.headers.get("Cookie") or ""
@@ -1110,7 +2451,9 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         app = App.data.get("app", {})
         if path in ("/", "/index.html"):
-            return self.send(200, App.html, "text/html")
+            with LOCK:
+                page = page_for(self.person())
+            return self.send(200, page, "text/html")
         if path == "/manifest.json":
             return self.send(200, {"name": app.get("title", "App"), "short_name": app.get("title", "App")[:12], "start_url": ".", "display": "standalone",
                                    "background_color": "#f4f5f2", "theme_color": app.get("color", "#1d7a4f"),
@@ -1121,20 +2464,35 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(204, b"", "image/x-icon")
         if not path.startswith("/api/"):
             return self.send(404, {"error": "not found"})
-        if not self.authed():
+        p = self.person()
+        if p is None:
             return self.send(401, {"error": "pin"})
         with LOCK:
             st = App.store
+            every = p.sees_all(st.state["sheets"])
             if path == "/api/state":
                 here = self.seen(q)
-                out = {"rev": st.rev, "epoch": st.epoch, "clients": len(here), "here": here, "notice": st.notice, "problem": st.backup_problem}
+                if not every:  # what others have open on a sheet this person can't see stays theirs
+                    shown = set(x.get("label") for x in app.get("screens", []) if p.level(x.get("sheet")) >= SEE)
+                    here = [dict(h, s=h["s"] if h["s"] in shown else "", r=h["r"] if h["s"] in shown else "") for h in here]
+                out = {"rev": st.rev, "epoch": st.epoch, "clients": len(here), "here": here, "notice": st.notice if every or not st.notice else dict(st.notice, text="put back a backup"), "problem": st.backup_problem}
+                sig = hashlib.sha256(json.dumps([st.conf, st.roles["on"], p.pid, p.role, p.name, p.levels, st.closed(p)], sort_keys=True).encode()).hexdigest()[:16]
+                out["wait"] = sum(1 for x in st.waiting(p) if x["status"] == "waiting" and (x["may"] or x["mine"])) if st.roles["on"] else 0
+                out["excel"] = excel_brief(p)
+                if q.get("conf") != sig:
+                    out["conf"] = dict(st.conf_for(p), sig=sig, me={"on": st.roles["on"], "name": p.name if st.roles["on"] else "", "owner": p.owner, "role": next((r["name"] for r in st.roles["roles"] if r["id"] == p.role), "Owner" if p.owner else ""),
+                                                                    "levels": {x: p.level(x) for x in st.state["sheets"]} if p.levels is not None else None, "closed": st.closed(p)})
                 if not (q.get("since") == str(st.rev) and q.get("epoch", st.epoch) == st.epoch):
-                    out["state"] = st.state
+                    out["state"] = st.view(p)
                 return self.send(200, out)
             if path == "/api/backups":
-                return self.send(200, {"items": st.copies(), "deleted": st.deleted(), "problem": st.backup_problem,
+                if st.roles["on"] and not p.owner:
+                    return self.send(200, {"items": [], "deleted": st.deleted(p), "problem": "", "second": None, "closed": True})
+                return self.send(200, {"items": st.copies(), "deleted": st.deleted(p), "problem": st.backup_problem,
                                        "second": {"ok": st.second.ok, "at": st.second.at} if st.second else None})
             if path == "/api/backups/compare":
+                if st.roles["on"] and not p.owner:
+                    return self.send(403, {"error": "Only an owner of this app can look inside a copy."})
                 try:
                     return self.send(200, st.compare(q.get("id")))
                 except Busy as e:
@@ -1144,22 +2502,55 @@ class Handler(BaseHTTPRequestHandler):
                     limit = max(1, min(500, int(q.get("limit") or 100)))
                 except ValueError:
                     limit = 100
-                items = st.log(limit, tb=q.get("tb"), rid=q.get("id"), who=q.get("who"), q=(q.get("q") or "").strip()[:80])
-                return self.send(200, {"items": items, "people": st.people()})
+                items = st.log(limit, p, tb=q.get("tb"), rid=q.get("id"), who=q.get("who"), q=(q.get("q") or "").strip()[:80], sheet=q.get("sheet"), a=q.get("a"))
+                return self.send(200, {"items": items, "people": st.people(p)})
+            if path == "/api/log/step":
+                try:
+                    return self.send(200, {"items": st.step(int(q.get("n") or 0), p)})
+                except (Busy, ValueError) as e:
+                    return self.send(409, {"error": str(e)})
             if path == "/api/log.csv":
                 name = re.sub(r"[^A-Za-z0-9 _-]+", "", app.get("title") or "app").strip() or "app"
-                return self.send(200, st.log_csv(), "text/csv",
+                return self.send(200, st.log_csv(p), "text/csv",
                                  {"Content-Disposition": 'attachment; filename="%s activity %s.csv"' % (name, dt.date.today().isoformat())})
+            if path == "/api/people":
+                if st.roles["on"] and not p.owner:
+                    return self.send(403, {"error": "Only an owner of this app can see this."})
+                return self.send(200, {"on": st.roles["on"], "sheets": list(st.state["sheets"]), "roles": st.roles["roles"], "people": st.team() if st.roles["on"] else [], "me": p.pid,
+                                       "here": self.on_server(), "code": bool(App.owner)})
+            if path == "/api/waiting":
+                return self.send(200, {"items": st.waiting(p)})
+            if path == "/api/week":
+                try:
+                    first = dt.date.fromisoformat(q.get("from") or "")
+                    last = min(dt.date.fromisoformat(q.get("to") or ""), first + dt.timedelta(days=92))
+                except ValueError:
+                    return self.send(400, {"error": "Choose the days first."})
+                day = st.copy_near(first)
+                return self.send(200, dict(st.week(first, last, p), copy=day))
+            if path == "/api/week/then":  # how things were, for finding formulas that have started to fail since
+                name = "state-%s.json" % (q.get("day") or "")
+                try:
+                    return self.send(200, {"state": st.view(p, st.open_copy(name))})
+                except Busy as e:
+                    return self.send(409, {"error": str(e)})
+            if path == "/api/excel":
+                return self.send(200, excel_page(p))
             if path == "/api/info":
                 port = self.server.server_address[1]
                 return self.send(200, {"title": app.get("title"), "rev": st.rev, "clients": len(CLIENTS), "started": STARTED.isoformat(timespec="seconds"),
                                        "urls": ["http://%s:%d/" % (ip, port) for ip in lan_addresses()]})
-            if path == "/api/export.xlsx":
-                data = export_xlsx(st.state, App.data["bp"])
-                name = re.sub(r"[^A-Za-z0-9 _-]+", "", app.get("title") or "export").strip() or "export"
+            if path in ("/api/export.xlsx", "/api/export-work.xlsx"):
+                closed, name = st.closed(p), re.sub(r"[^A-Za-z0-9 _-]+", "", app.get("title") or "export").strip() or "export"
+                if path == "/api/export-work.xlsx":  # a copy to work on in Excel: it remembers what it started from
+                    data, name = App.work.make(p, "copy")[0], name + " to work on"
+                else:
+                    data = export_xlsx(st.view(p), App.data["bp"], closed)
                 return self.send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                  {"Content-Disposition": 'attachment; filename="%s %s.xlsx"' % (name, dt.date.today().isoformat())})
             if path == "/api/backup.json":
+                if st.roles["on"] and not p.owner:
+                    return self.send(403, {"error": "Only an owner of this app can download everything."})
                 return self.send(200, st.state, "application/json", {"Content-Disposition": 'attachment; filename="backup-%s.json"' % dt.date.today().isoformat()})
         return self.send(404, {"error": "not found"})
 
@@ -1173,49 +2564,176 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("not an object")
         except ValueError:
             return self.send(400, {"error": "bad request"})
+        st = App.store
         if path == "/api/login":
+            if st.roles["on"]:
+                try:
+                    pid = st.sign_in(self.client_address[0], body.get("name"), body.get("code"))
+                except Busy as e:
+                    return self.send(429, {"error": str(e)})
+                if not pid:
+                    return self.send(403, {"ok": False, "error": "That name and code don't go together."})
+                return self.send(200, {"ok": True}, extra=self.me_cookie(pid))
             ok = App.pin and right_code(self.client_address[0], body.get("pin"), App.pin)
             if ok:
                 return self.send(200, {"ok": True}, extra={"Set-Cookie": "ss_auth=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000" % auth_token()})
             return self.send(429, {"error": TOO_MANY}) if ok is None else self.send(403, {"ok": False})
-        if not self.authed():
+        if path == "/api/logout":
+            return self.send(200, {"ok": True}, extra={"Set-Cookie": "ss_me=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+        p = self.person()
+        if p is None:
             return self.send(401, {"error": "pin"})
-        if path not in ("/api/ops", "/api/backups/make", "/api/backups/restore", "/api/undelete"):
+        done = {"/api/people": self.post_people, "/api/conf": self.post_conf, "/api/excel": self.post_excel}.get(path)
+        if done:
+            try:
+                return done(p, body)
+            except Busy as e:
+                return self.send(409, {"error": str(e)})
+            except Refused as e:
+                return self.send(403, {"error": str(e)})
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError) as e:
+                print("  A request that makes no sense was refused: %r" % e)
+                return self.send(422, {"error": "The server didn't understand this, so nothing was changed."})
+        if path not in ("/api/ops", "/api/undo", "/api/decide", "/api/backups/make", "/api/backups/restore", "/api/undelete"):
             return self.send(404, {"error": "not found"})
         if App.data.get("app", {}).get("readOnly"):
             return self.send(403, {"error": "This app is view only."})
-        if path == "/api/backups/restore" and App.owner:
+        if path.startswith("/api/backups/") and st.roles["on"] and not p.owner:
+            return self.send(403, {"error": "Only an owner of this app can do this."})
+        if path == "/api/backups/restore" and App.owner and not st.roles["on"]:
             ok = right_code(self.client_address[0], body["owner"], App.owner) if body.get("owner") else False
             if not ok:
                 return self.send(403, {"owner": True, "error": TOO_MANY if ok is None else "That isn't the owner code." if body.get("owner") else "Only the owner can put a backup back."})
         with LOCK:
-            st, who = App.store, self.who()
+            who = p.name
             try:
                 if path == "/api/backups/make":
                     return self.send(200, {"id": st.must_backup("kept")})
                 if path == "/api/backups/restore":
                     parts = body.get("parts")
                     out = st.restore(body.get("id"), parts if isinstance(parts, list) else None if parts == "all" else [], who, body.get("rev"))
-                    return self.send(200, dict(out, rev=st.rev, state=st.state))
+                    return self.send(200, dict(out, rev=st.rev, state=st.view(p)))
                 if path == "/api/undelete":
-                    return self.send(200, dict(st.bring_back(body.get("id"), who), rev=st.rev, state=st.state))
+                    return self.send(200, dict(st.bring_back(body.get("id"), p), rev=st.rev, state=st.view(p)))
+                if path == "/api/undo":
+                    return self.send(200, dict(st.undo_line(body.get("n"), p), rev=st.rev, epoch=st.epoch, state=st.view(p)))
+                if path == "/api/decide":
+                    return self.send(200, dict(st.decide(body.get("id"), body.get("yes") is True, p, body.get("note"), body.get("force") is True), rev=st.rev, epoch=st.epoch, state=st.view(p)))
                 ops, batch = body.get("ops"), body.get("batch")
                 if not isinstance(ops, list):
                     return self.send(400, {"error": "ops must be a list"})
                 before = st.rev
-                out = st.apply(ops, who, batch if isinstance(batch, str) and 0 < len(batch) <= 60 else None)
+                out = st.submit(ops, p, batch if isinstance(batch, str) and 0 < len(batch) <= 60 else None, sure=body.get("sure") is True,
+                                macro=re.sub(r"[\x00-\x1f]", "", str(body.get("macro") or ""))[:60], undo=body.get("undo") if isinstance(body.get("undo"), int) else None)
                 out.update(rev=st.rev, epoch=st.epoch)
-                if body.get("base") != before or out.get("conflicts") or out.get("renumbered") or out.get("again"):
-                    out["state"] = st.state  # this device is behind (or its change wasn't taken as it was): here is how things are
+                if body.get("base") != before or any(out.get(k) for k in ("conflicts", "renumbered", "again", "guards", "pending")):
+                    out["state"] = st.view(p)  # this device is behind (or its change wasn't taken as it was): here is how things are
                 return self.send(200, out)
             except Busy as e:
                 return self.send(409, {"error": str(e)})
+            except Refused as e:
+                return self.send(403, {"error": str(e)})
             except (sqlite3.Error, OSError) as e:  # a full or read-only disk: the device keeps the change and tries again
                 print("  Couldn't save: %r" % e)
                 return self.send(507, {"error": "The server couldn't save this (is its disk full?). Your change is kept on this device and tried again."})
             except (ValueError, KeyError, TypeError, AttributeError, IndexError) as e:
                 print("  A change that makes no sense was refused: %r" % e)
                 return self.send(422, {"error": "The server didn't understand this change, so it wasn't saved."})
+
+    def me_cookie(self, pid):
+        with LOCK:
+            return {"Set-Cookie": "ss_me=%s.%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000" % (pid, App.store.token(pid))}
+
+    def post_people(self, p, body):
+        """People and access: switch it on, people, kinds of access, switch it off."""
+        st, do = App.store, body.get("do")
+        if do == "start":
+            if not App.owner and not self.on_server():
+                raise Refused("Do this on the computer that runs the app, so nobody can shut the others out from their own phone.")
+            if App.owner and not self.manager(p, body):
+                return None
+            with LOCK:
+                pid = st.start_people(body.get("name"), body.get("code"))
+            return self.send(200, {"ok": True}, extra=self.me_cookie(pid))
+        if not st.roles["on"] or not p.owner:
+            raise Refused("Only an owner of this app can change this.")
+        out, extra = {}, None
+        with LOCK:
+            if do == "person":
+                out["id"] = st.set_person(body.get("person") or {}, p.name)
+                if out["id"] == p.pid:
+                    extra = True  # a new code for yourself: stay signed in
+            elif do == "role":
+                out["id"] = st.set_role(body.get("role") or {}, p.name)
+            elif do == "drop":
+                st.drop_role(body.get("id"), p.name)
+            elif do == "stop":
+                st.stop_people(p.name)
+            else:
+                raise ValueError("do")
+        return self.send(200, dict(out, ok=True), extra=self.me_cookie(p.pid) if extra else None)
+
+    def post_excel(self, p, body):
+        """Working in Excel: bring a copy back (anyone, for what they may change), and the file that stays in step."""
+        w, do = App.work, body.get("do")
+        if App.data.get("app", {}).get("readOnly") and do != "stop":
+            raise Refused("This app is view only.")
+        if do == "bring":
+            import base64
+            offer = w.offer(base64.b64decode(str(body.get("file") or "")), p)
+            with LOCK:
+                key = secrets.token_hex(8)
+                for k in sorted(w.offers, key=lambda k: w.offers[k][0])[:-9]:
+                    w.offers.pop(k)
+                w.offers[key] = (time.time(), p.pid, offer)
+                for o in offer["ops"]:
+                    if p.level(App.store.op_sheet(o)) < ASK:
+                        raise Refused("You changed something on %s in this file, and you may only look at it. Nothing was taken over." % App.store.op_sheet(o))
+                return self.send(200, dict(w.show(offer, p), key=key))
+        if do == "take":
+            with LOCK:
+                have = w.offers.get(body.get("key"))
+                if not have or have[1] != p.pid:
+                    raise Busy("Choose the file again.")
+                out = w.take(have[2], p, body.get("keep") if isinstance(body.get("keep"), dict) else {})
+                if out.get("again"):
+                    return self.send(200, dict(w.show(have[2], p), key=body["key"], again=True))
+                w.offers.pop(body["key"], None)
+                return self.send(200, dict(out, rev=App.store.rev, epoch=App.store.epoch, state=App.store.view(p)))
+        if do == "decide" and not App.store.roles["on"]:
+            pass  # like any other choice between two versions: whoever works with the app
+        elif not self.manager(p, body):
+            return None
+        with LOCK:
+            if do == "start":
+                w.keep_link(on=True, mark=None, held=None, rev=0, extras=[], say="")
+                if os.path.exists(w.path):
+                    w.fresh()
+                else:
+                    w.write(fresh=True)
+                App.store.note(p.name, "switched on the Excel file that stays in step")
+                App.store.db.commit()
+            elif do == "stop":
+                w.link.pop("offer", None)
+                w.keep_link(on=False, say="")
+                App.store.note(p.name, "switched off the Excel file that stays in step (the file stays where it is)")
+                App.store.db.commit()
+            elif do == "fresh":
+                w.fresh()
+            elif do == "decide":
+                out = w.accept(body.get("keep") if isinstance(body.get("keep"), dict) else {})
+                if not out.get("again"):
+                    w.write()
+            else:
+                raise ValueError("do")
+            return self.send(200, excel_page(p))
+
+    def post_conf(self, p, body):
+        if not self.manager(p, body):
+            return None
+        with LOCK:
+            App.store.set_conf(body, p.name)
+        return self.send(200, {"ok": True})
 
 
 def only_one():
@@ -1248,6 +2766,7 @@ def main():
     ap.add_argument("--pin", default=None, help="ask for this PIN before opening the app")
     ap.add_argument("--owner", default=None, metavar="CODE", help="ask for this code before a backup is put back")
     ap.add_argument("--reset", action="store_true", help="throw away the data and start again from the workbook's data")
+    ap.add_argument("--roles-off", action="store_true", help="switch off People and access (when nobody can get in any more)")
     ap.add_argument("--second-copy", default="", metavar="FOLDER", help="also keep every backup in this folder, best on another disk")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
@@ -1262,12 +2781,17 @@ def main():
     second = SecondPlace(root, title, os.path.join(DATA_DIR, "backups")) if root else None
     try:
         App.store = Store(App.data["seed"], reset=args.reset, bp=App.data["bp"], second=second)
+        App.work = Work(App.store)
+        if args.roles_off and App.store.roles["on"]:
+            App.store.stop_people("The computer that runs the app")
+            print("  People and access is off: everyone who can open the app sees and changes everything.")
     except Busy as e:
         sys.exit(str(e))
     except sqlite3.DatabaseError as e:
         sys.exit("data/app.db can't be opened (%s). Your daily copies are in data/backups: rename app.db, start again, then put a copy back from the Backups page." % e)
     if second:
         second.start()
+    threading.Thread(target=App.work.run, daemon=True).start()
     srv = None
     ThreadingHTTPServer.allow_reuse_address = False
     ThreadingHTTPServer.daemon_threads = True
