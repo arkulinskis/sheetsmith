@@ -19,6 +19,7 @@ PAGES = {
     "project": (None, "Studio"),
     "guide": (None, "Guide"),
     "report": (None, "Will it convert?"),
+    "quote": (None, "Quote"),
     "profile": ("user", "Your profile"),
     "admin": ("admin", "Admin"),
 }
@@ -47,6 +48,9 @@ def _form(name):
     if name == "report":
         from .Pages.Report import Report
         return Report
+    if name == "quote":
+        from .Pages.Quote import Quote
+        return Quote
     if name == "profile":
         from .Pages.Profile import Profile
         return Profile

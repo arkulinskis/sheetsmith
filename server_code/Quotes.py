@@ -48,7 +48,7 @@ def _total(lines):
 def _suggest(health):
     """The $500 service first, then what the health check found that needs a person. Those have no price yet: an admin
     decides, or takes the line out."""
-    lines = [{"text": SERVICE, "cents": SERVICE_CENTS}]
+    lines: list = [{"text": SERVICE, "cents": SERVICE_CENTS}]
     for g in (health or {}).get("groups") or []:
         if g["id"] in ("broken", "links", "behind"):
             lines += [{"text": C.text(i["lead"] or i["text"], 120) + (" (%s)" % i["where"] if i["where"] else ""), "cents": None} for i in g["items"][:8]]
@@ -169,7 +169,7 @@ def project_quote(project_id):
     if p is None or (p["owner"] != me and not C.is_admin(me)):
         return C.fail("Only the owner can see this project's quote.")
     rows = list(app_tables.quotes.search(tables.order_by("updated", ascending=False), project=p))
-    if p["owner"] != me:
+    if C.is_admin(me):
         return C.ok(quote=None, token=rows[0]["token"] if rows else None)
     rows = [q for q in rows if q["status"] != "draft" or (q["data"] or {}).get("ask") is not None]
     return C.ok(quote=_mine(rows[0]) if rows else None)

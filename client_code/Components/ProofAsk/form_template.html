@@ -1,0 +1,22 @@
+---
+custom_component: true
+toolbox_item:
+  title: Excel and Sheetsmith side by side
+  group: Sheetsmith
+help_text: |
+  Needs nothing: loads the stored answers of the example quote by itself.
+---
+<div class="pa">
+  <div class="pa-in">
+    <label class="ui-field"><span>Width</span><anvil-component type="DropDown" name="w"></anvil-component></label>
+    <label class="ui-field"><span>Length</span><anvil-component type="DropDown" name="l"></anvil-component></label>
+    <label class="ui-field"><span>Flooring</span><anvil-component type="DropDown" name="f"></anvil-component></label>
+    <label class="ui-field"><span>Discount</span><anvil-component type="DropDown" name="c"></anvil-component></label>
+  </div>
+  <div class="pa-table">
+    <div class="pa-row pa-head" aria-hidden="true"><span></span><span>Excel</span><span>Sheetsmith</span></div>
+    <anvil-component type="RepeatingPanel" name="rows_panel" prop:item_template="Sheetsmith.Items.ProofAskRow"></anvil-component>
+  </div>
+  <anvil-component type="Label" name="verdict" prop:role='["pa-verdict"]'></anvil-component>
+  <anvil-component type="Label" name="when" prop:role='["fine-print"]'></anvil-component>
+</div>

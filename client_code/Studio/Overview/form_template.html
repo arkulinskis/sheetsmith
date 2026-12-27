@@ -1,6 +1,7 @@
 <div class="st-tab ov">
   <anvil-component type="Button" name="share_button" prop:text="Share this report" prop:role='["btn", "ic-link", "ov-share"]'></anvil-component>
   <anvil-component type="Sheetsmith.Components.ReportView" name="view"></anvil-component>
+  <p class="ov-prooflink"><a href="#" anvil:dom-node="proof_link">See every formula next to Excel's value</a></p>
   <div class="ov-screens">
     <h2 class="st-h">Screens in your app</h2>
     <anvil-component type="RepeatingPanel" name="screens_panel" prop:item_template="Sheetsmith.Items.ScreenCard" prop:role='["st-screens"]'></anvil-component>
@@ -14,6 +15,16 @@
     <div class="ui-row">
       <anvil-component type="Button" name="preview_button" prop:text="Preview" prop:role='["btn", "ic-play"]'></anvil-component>
       <anvil-component type="Button" name="get_button" prop:text="Get the app" prop:role='["btn", "btn-primary", "ic-download"]'></anvil-component>
+    </div>
+  </div>
+  <div class="ov-ask" anvil:name="ask_part">
+    <div>
+      <anvil-component type="Label" name="ask_head" prop:role='["st-h2"]'></anvil-component>
+      <anvil-component type="Label" name="ask_text"></anvil-component>
+    </div>
+    <div class="ui-row">
+      <anvil-component type="Button" name="cancel_ask_button" prop:text="Take it back" prop:role='["btn", "btn-ghost"]'></anvil-component>
+      <anvil-component type="Button" name="ask_button" prop:role='["btn", "ic-receipt"]'></anvil-component>
     </div>
   </div>
 </div>

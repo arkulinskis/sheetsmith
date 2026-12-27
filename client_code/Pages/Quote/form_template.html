@@ -1,0 +1,78 @@
+<anvil-form layout="Sheetsmith.Layouts.Shell">
+  <anvil-block slot="content">
+    <div class="ui-wrap qt">
+      <div class="qt-head">
+        <div>
+          <anvil-component type="Label" name="title" prop:role='["page-title"]'></anvil-component>
+          <anvil-component type="Label" name="about" prop:role='["lead-muted"]'></anvil-component>
+        </div>
+      </div>
+      <div anvil:name="gone_part">
+        <anvil-component type="Label" name="gone_text"></anvil-component>
+        <div class="ui-row qt-gone"><a class="ui-btn primary" href="#auth" anvil:name="signin_link">Sign in</a><a class="ui-btn" href="#landing">What is Sheetsmith?</a></div>
+      </div>
+      <div anvil:name="main_part">
+        <section class="qt-edit" anvil:name="edit_part">
+          <p><anvil-component type="Label" name="edit_status" prop:role='["badge", "t-inline"]'></anvil-component> <anvil-component type="Label" name="client_line" prop:role='["t"]'></anvil-component> <a href="#home" anvil:name="project_link">Open the project</a></p>
+          <anvil-component type="Label" name="ask_line" prop:role='["qt-ask"]'></anvil-component>
+          <div class="qt-lines">
+            <anvil-component type="RepeatingPanel" name="edit_panel" prop:item_template="Sheetsmith.Items.QuoteEditLine"></anvil-component>
+          </div>
+          <div class="ui-row qt-sum">
+            <anvil-component type="Button" name="line_button" prop:text="Another line" prop:role='["btn", "btn-sm", "ic-plus"]'></anvil-component>
+            <span class="ui-spacer"></span>
+            <anvil-component type="Label" name="edit_total" prop:role='["st-h2"]'></anvil-component>
+          </div>
+          <label class="ui-field"><span>A few words to the client <em>(optional)</em></span><anvil-component type="TextArea" name="intro_box"></anvil-component></label>
+          <div class="qt-opts">
+            <label class="ui-field"><span>Valid until <em>(optional)</em></span><anvil-component type="DatePicker" name="until_pick" prop:format="YYYY-MM-DD"></anvil-component></label>
+            <label class="ui-field"><span>Currency</span><anvil-component type="DropDown" name="currency_drop"></anvil-component></label>
+          </div>
+          <anvil-component type="CheckBox" name="anyone_box" prop:text="Anyone with the link may open and answer it (off: only the client's own account)" prop:role='["switch"]'></anvil-component>
+          <div class="dlg-link" anvil:name="link_part">
+            <anvil-component type="TextBox" name="link_box"></anvil-component>
+            <anvil-component type="Button" name="copy_button" prop:text="Copy" prop:role='["btn", "ic-copy"]'></anvil-component>
+          </div>
+          <div class="ui-row">
+            <anvil-component type="Button" name="send_button" prop:role='["btn", "btn-primary"]'></anvil-component>
+            <anvil-component type="Button" name="save_button" prop:role='["btn"]'></anvil-component>
+            <anvil-component type="Button" name="delete_button" prop:text="Delete" prop:role='["btn", "btn-ghost"]'></anvil-component>
+          </div>
+          <anvil-component type="Label" name="saved_line" prop:role='["fine-print"]'></anvil-component>
+        </section>
+        <div anvil:name="paper_part">
+          <section class="qt-done" anvil:name="done_part">
+            <anvil-component type="Label" name="done_head" prop:role='["st-h2"]'></anvil-component>
+            <anvil-component type="Label" name="done_line"></anvil-component>
+            <anvil-component type="Label" name="done_note" prop:role='["muted"]'></anvil-component>
+          </section>
+          <section class="qt-paper">
+            <anvil-component type="Label" name="intro" prop:role='["qt-intro"]'></anvil-component>
+            <div class="qt-table">
+              <anvil-component type="RepeatingPanel" name="lines_panel" prop:item_template="Sheetsmith.Items.QuoteLine"></anvil-component>
+              <div class="qt-line qt-total"><span>Total</span><anvil-component type="Label" name="total"></anvil-component></div>
+            </div>
+            <anvil-component type="Label" name="until" prop:role='["muted"]'></anvil-component>
+          </section>
+          <section class="qt-answer" anvil:name="answer_part">
+            <h2 class="st-h">Your answer</h2>
+            <div class="qt-opts">
+              <label class="ui-field"><span>Your name</span><anvil-component type="TextBox" name="name_box"></anvil-component></label>
+              <label class="ui-field"><span>A note to us <em>(optional)</em></span><anvil-component type="TextBox" name="note_box"></anvil-component></label>
+            </div>
+            <div class="ui-row">
+              <anvil-component type="Button" name="accept_button" prop:role='["btn", "btn-primary", "btn-lg", "ic-check"]'></anvil-component>
+              <anvil-component type="Button" name="decline_button" prop:text="Decline" prop:role='["btn", "btn-ghost"]'></anvil-component>
+            </div>
+            <p class="ui-hint">Accepting tells us to start and keeps your name and today's date here. Nothing is paid on this page.</p>
+          </section>
+          <section class="qt-health" anvil:name="health_part">
+            <h2 class="st-h">What the health check found</h2>
+            <anvil-component type="RepeatingPanel" name="groups_panel" prop:item_template="Sheetsmith.Items.HealthGroup"></anvil-component>
+          </section>
+          <anvil-component type="Button" name="print_button" prop:text="Print" prop:role='["btn", "ic-print", "qt-print"]'></anvil-component>
+        </div>
+      </div>
+    </div>
+  </anvil-block>
+</anvil-form>

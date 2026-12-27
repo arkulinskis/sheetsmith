@@ -3,7 +3,7 @@ from anvil import *
 from ._anvil_designer import AdminTemplate
 from ... import state
 
-TABS = ["overview", "projects", "feedback", "users", "demo"]
+TABS = ["overview", "projects", "quotes", "feedback", "users", "demo"]
 
 
 class Admin(AdminTemplate):
@@ -14,9 +14,9 @@ class Admin(AdminTemplate):
         super().__init__(**properties)
         self.tab = args[0] if args and args[0] in TABS else "overview"
         self._filter = "new"
-        parts = {"overview": self.overview_part, "projects": self.projects_part, "feedback": self.feedback_part,
+        parts = {"overview": self.overview_part, "projects": self.projects_part, "quotes": self.quotes_part, "feedback": self.feedback_part,
                  "users": self.users_part, "demo": self.demo_part}
-        tabs = {"overview": self.tab_overview, "projects": self.tab_projects, "feedback": self.tab_feedback,
+        tabs = {"overview": self.tab_overview, "projects": self.tab_projects, "quotes": self.tab_quotes, "feedback": self.tab_feedback,
                 "users": self.tab_users, "demo": self.tab_demo}
         for name in TABS:
             parts[name].visible = name == self.tab
@@ -33,6 +33,7 @@ class Admin(AdminTemplate):
         self.s_users.text, self.s_admins.text = str(d["users"]), str(d["admins"])
         self.s_admins_label.text = "admin" if d["admins"] == 1 else "admins"
         self.s_feedback.text = str(d["feedback_new"])
+        self.s_quotes.text = str(d["quotes_new"])
         self.s_projects.text, self.s_downloads.text = str(d["projects"]), str(d["downloads"])
         self.demo_line.text = "Demo data is %s (%d demo people). Manage it in the Demo data tab." % (
             d["demo"]["state"], d["demo"]["counts"].get("users", 0))
@@ -60,6 +61,12 @@ class Admin(AdminTemplate):
     @handle("psearch_button", "click")
     def psearch_button_click(self, **event_args):
         self._projects(self.psearch_box.text)
+
+    # ---- quotes
+    def _quotes(self):
+        rows = state.call("admin_quotes")["quotes"]
+        self.quotes_panel.items = rows
+        self.quotes_head.visible, self.no_quotes.visible = bool(rows), not rows
 
     # ---- feedback
     def _feedback(self):

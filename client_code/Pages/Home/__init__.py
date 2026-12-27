@@ -16,6 +16,7 @@ class Home(HomeTemplate):
         self.hello.text = "Your projects" if d["mine"] else "Hello, %s" % first
         self.count.text = (state.plural(len(d["mine"]), "workbook") + " turned into apps." if d["mine"]
                            else "Drop in a workbook to start your first app.")
+        self.quotes_panel.items = d.get("quotes") or []
         self.mine_panel.items = d["mine"]
         self.mine_part.visible = bool(d["mine"])
         self.examples_panel.items = d["examples"]

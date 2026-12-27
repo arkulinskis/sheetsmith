@@ -266,6 +266,13 @@
     }) };
   };
 
+  SS.proofDemo = function () { return fetch(SS.assetUrl('ss-proof-demo.json')).then(function (r) { if (!r.ok) throw new Error('error ' + r.status); return r.json(); }); };
+  SS.proofChoices = function (demo) {
+    var m = function (v) { return { v: v, text: v + ' m' }; };
+    return { when: demo.when + 'T12:00:00', excel: 'Microsoft Excel ' + parseInt(demo.excel, 10), widths: demo.widths.map(m), lengths: demo.lengths.map(m), floors: demo.floors.map(function (v) { return { v: v, text: v }; }),
+      discounts: demo.discounts.map(function (v) { return { v: v, text: v ? v * 100 + '%' : 'None' }; }), start: { widths: 1, lengths: 1, floors: 0, discounts: 1 } };
+  };
+
   /* ---------------------------------------------------------------- health */
   function places(list, max) { var a = list.slice(0, max || 4).join(', '); return a + (list.length > (max || 4) ? ' and ' + (list.length - (max || 4)) + ' more' : ''); }
   SS.healthView = function (bp, st) {

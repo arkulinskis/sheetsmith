@@ -5,20 +5,16 @@
         <div class="ui-wrap nd-split">
           <div>
             <h1>Your workbook, <em>forged into an app</em> your whole team can use</h1>
-            <p class="lp-lead">Drop in an Excel file with its tables, rules and VBA macros. Sheetsmith turns it into a web app and a tiny Python server that runs on any computer on your network, so phones, tablets and laptops all share the same live data.</p>
-            <div class="lp-proof">
-              <span><i class="ic ic-check"></i>Nothing to install for your team</span>
-              <span><i class="ic ic-check"></i>Runs on your own network</span>
-              <span><i class="ic ic-check"></i>Your data stays with you</span>
-            </div>
-          </div>
-          <div class="lp-cta">
+            <p class="lp-lead">Drop in an Excel file with its tables, rules and VBA macros. You get a web app and a small server for your own network, with the same numbers in it as Excel. Don't take our word for that: ask them both.</p>
             <anvil-component type="Sheetsmith.Components.DropZone" name="drop" prop:title="Will yours convert? Drop it here" prop:sub="A full report in seconds. No account needed: the file is read, not kept."></anvil-component>
             <div class="alt">
               <a class="ui-btn" href="#auth/signup" anvil:name="signup_link">Create a free account</a>
               <a class="ui-btn" href="#home" anvil:name="projects_link"><i class="ic ic-grid"></i>Your projects</a>
-              <span>or open an example below</span>
             </div>
+          </div>
+          <div class="lp-ask">
+            <h2>Ask Excel and Sheetsmith the same thing</h2>
+            <anvil-component type="Sheetsmith.Components.ProofAsk" name="ask"></anvil-component>
           </div>
         </div>
       </section>
@@ -85,6 +81,7 @@
           <div class="lp-head"><h2>How it works</h2><p>From a workbook on your desktop to an app on every phone in the building, in a few minutes.</p></div>
           <div class="lp-steps">
             <div class="lp-step"><h3>Drop in your workbook</h3><p class="muted">Sheetsmith reads every sheet: tables, formulas, dropdowns and checks, conditional colours, buttons and the VBA behind them.</p></div>
+            <div class="lp-step"><h3>Check the numbers</h3><p class="muted">Every formula is compared with the result Excel stored in your file, and every difference is listed with its cause. Try your own numbers, or let your own Excel calculate a test copy.</p></div>
             <div class="lp-step"><h3>Shape the app</h3><p class="muted">Rename screens, pick columns and types, choose which macros become buttons. Preview the real app as a phone or a laptop.</p></div>
             <div class="lp-step"><h3>Run it on your network</h3><p class="muted">Download a zip, double-click the start file, and open the address it shows on every device on your Wi-Fi.</p></div>
           </div>
@@ -97,12 +94,12 @@
           <div class="lp-feats">
             <div class="lp-feat"><i class="ic ic-table"></i><h3>Tables become apps</h3><p>Search, filter chips, sorting, cards on phones and a form for every row, with totals rows and calculated columns.</p></div>
             <div class="lp-feat"><i class="ic ic-calc"></i><h3>Formulas keep working</h3><p><anvil-component type="Label" name="fn_count" prop:role='["t"]' prop:text="More than 160 Excel functions"></anvil-component> calculate live: XLOOKUP, SUMIFS, INDEX/MATCH, dates, text and table references.</p></div>
-            <div class="lp-feat"><i class="ic ic-shield"></i><h3>Rules stay rules</h3><p>Dropdown lists, number and date limits and custom checks, with the error messages you wrote in Excel.</p></div>
+            <div class="lp-feat"><i class="ic ic-shield"></i><h3>Rules stay rules</h3><p>Dropdown lists, limits and custom checks, with the messages you wrote in Excel. More input guards are suggested from your own data.</p></div>
             <div class="lp-feat"><i class="ic ic-sparkle"></i><h3>Same colours</h3><p>Conditional formats colour rows, cards and chips just like the sheet: late orders red, ready ones green.</p></div>
-            <div class="lp-feat"><i class="ic ic-bolt"></i><h3>Macros that really run</h3><p>Buttons run your VBA in the browser: Range, Cells, ListObjects, loops, MsgBox, InputBox, Dictionary, events.</p></div>
-            <div class="lp-feat"><i class="ic ic-edit"></i><h3>Forms and calculators</h3><p>Sheets with labels and input cells become forms, with the results updating as people type.</p></div>
-            <div class="lp-feat"><i class="ic ic-users"></i><h3>Shared and live</h3><p>Everyone on the network sees changes within seconds. The activity list shows who changed what.</p></div>
-            <div class="lp-feat"><i class="ic ic-download"></i><h3>Back to Excel any time</h3><p>One click exports the current data as an .xlsx with its tables and formulas.</p></div>
+            <div class="lp-feat"><i class="ic ic-bolt"></i><h3>Macros that really run</h3><p>Buttons run your VBA in the browser, and each one says in plain words what it reads, changes and asks before anybody presses it.</p></div>
+            <div class="lp-feat"><i class="ic ic-edit"></i><h3>Forms, on phones too</h3><p>Sheets with labels and input cells become forms. Any list also has a big-button form for phones that keeps a row when the Wi-Fi drops.</p></div>
+            <div class="lp-feat"><i class="ic ic-users"></i><h3>Shared and live</h3><p>Everyone on the network sees changes within seconds. The history shows who changed what, and one edit or a whole macro can be undone.</p></div>
+            <div class="lp-feat"><i class="ic ic-download"></i><h3>Excel stays welcome</h3><p>Export any time, or keep an .xlsx in the server's folder that updates both ways: change a cell in Excel, save, and the app has it.</p></div>
           </div>
           <div class="lp-not"><b>Not yet:</b><span class="ui-badge">Charts</span><span class="ui-badge">Pivot tables</span><span class="ui-badge">UserForms</span><span class="ui-badge">Macros that use files, Outlook or Windows</span><a href="#guide">The full list</a></div>
         </div>
@@ -140,8 +137,8 @@
             <p class="muted lp-server-lead">The download is a folder with your app and one Python file, <code>server.py</code>. No database to set up, no cloud account, no monthly bill. Leave it running on an office PC, a Mac mini or a Raspberry Pi.</p>
             <div class="lp-list">
               <div><i class="ic ic-database"></i><div><b>Saves everything in SQLite</b><span>One file, with a backup every day that you restore from inside the app.</span></div></div>
-              <div><i class="ic ic-clock"></i><div><b>Knows who changed what</b><span>An activity list for the whole team, with names.</span></div></div>
-              <div><i class="ic ic-lock"></i><div><b>Optional PIN</b><span>Keep the app to the people who know the code.</span></div></div>
+              <div><i class="ic ic-calendar"></i><div><b>Sums up the week</b><span>What was added, changed and left open, on one page to print.</span></div></div>
+              <div><i class="ic ic-lock"></i><div><b>People and access, if you want them</b><span>Per sheet: who may see it, who may edit, who has to approve.</span></div></div>
               <div><i class="ic ic-phone"></i><div><b>Add to home screen</b><span>On phones it opens full screen, like an app.</span></div></div>
             </div>
           </div>
@@ -163,11 +160,13 @@
             <details><summary>Does my team need to install anything?</summary><p>No. Only the computer that shares the app needs Python (free, and already on Macs and Linux). Everyone else just opens an address in their browser.</p></details>
             <details><summary>Is my workbook stored?</summary><p>When you try Sheetsmith without an account, the file is read and set aside: nothing is kept. When you save a project, the workbook is stored in your account so you can change the app later. You can delete it any time.</p></details>
             <details><summary>Does the app need the internet?</summary><p>No. Once downloaded it runs entirely on your network: the server, the formulas and the macros all run on your own computers.</p></details>
+            <details><summary>How do I know the numbers are right?</summary><p>Excel stores the result of every formula in the file. Sheetsmith calculates each one again and lists every difference with its cause, down to the last digit. You can also download a test copy with your own numbers, let your Excel calculate it, and bring it back to compare. We don't run Excel ourselves.</p></details>
+            <details><summary>Can you do the conversion for us?</summary><p>Yes, from $500. Save your workbook as a project, look at its health check and choose Ask us to do it. You get a quote on a private page and decide there.</p></details>
             <details><summary>Which VBA works?</summary><p>The everyday kind: subs and functions, If/Select/For/Do, Range, Cells, worksheets, tables (ListObjects), MsgBox and InputBox, Dictionary, string and date functions, WorksheetFunction, and the Worksheet_Change event. The Macros tab checks every procedure and tells you exactly what would not run.</p></details>
             <details><summary>Can several people change things at once?</summary><p>Yes. Everyone sees a change within a few seconds. Two people editing different fields of one row are both kept; if they change the same field, the second person sees both versions and picks. Deleted rows can be brought back from the activity list.</p></details>
             <details><summary>What if the Wi-Fi drops, or the computer with the server restarts?</summary><p>Changes wait on the phone or laptop and are sent when the server answers again, each one once. Only a browser with its storage switched off can't hold them, and it says so.</p></details>
             <details><summary>How big can the workbook be?</summary><p>Up to 12 MB, with up to 3,000 rows per sheet. That covers most workbooks people use as apps; bigger data is better off in a real database.</p></details>
-            <details><summary>Is it secure?</summary><p>The app is meant for networks you trust (home, office, shop). Anyone on the network can open it unless you set a PIN. It never sends your data anywhere.</p></details>
+            <details><summary>Is it secure?</summary><p>The app is meant for networks you trust (home, office, shop). Anyone on the network can open it unless you set a PIN or give each person a sign-in, with a say per sheet over who sees, edits and approves. The server checks that, not just the page. It never sends your data anywhere.</p></details>
           </div>
         </div>
       </section>

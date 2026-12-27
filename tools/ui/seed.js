@@ -1,5 +1,5 @@
 /* For screenshots of member pages: sign up a fresh account and make their own copy of the bakery example (so the
-   studio shows an own project: More menu, "Saved"). Resolves to window.SEED = {home, project}. */
+   studio shows an own project: More menu, "Saved"). Resolves to window.SEED = {home, project, proof, rules, macros}. */
 (async function () {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function until(fn, what, ms) {
@@ -25,7 +25,8 @@
     await until(() => window.UI_READY && $('.st-banner') && /example/.test($('.st-banner').textContent), 'example', 40000);
     $$('.st-banner button').find((b) => /Make my copy/.test(b.textContent)).click();
     await until(() => window.UI_READY && $('.anvil-role-ic-more') && $('.anvil-role-ic-more').offsetParent, 'own copy', 40000);
-    window.SEED = { home: '#home', project: location.hash };
+    const at = location.hash.split('/').slice(0, 2).join('/');
+    window.SEED = { home: '#home', project: at, proof: at + '/proof', rules: at + '/rules', macros: at + '/macros' };
     return window.SEED;
   } catch (e) {
     return { error: String(e && e.message || e) };

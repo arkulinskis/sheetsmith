@@ -19,6 +19,7 @@
     var el = document.querySelector('script[src*="/' + n + '"], meta[name="ss-asset"][content*="/' + n + '"]');
     return el ? (el.getAttribute('src') || el.getAttribute('content')) : '_/theme/' + n;
   }
+  SS.assetUrl = assetUrl;
   SS.runtime = function () {
     if (rt) return rt;
     rt = Promise.all(RT_NAMES.map(function (n) {
@@ -322,6 +323,7 @@
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
   SS.kindLabel = SS.kindLabel || function () { return ''; };
 
+  SS.hasMacros = function (bp) { return SS.analysis(bp).vba.procs.length > 0; };
   SS.overviewView = function (bp, st) {
     var s = bp.stats || {}, an = SS.analysis(bp), scs = SS.screens(bp, st);
     var vis = scs.filter(function (x) { return !x.hidden; });

@@ -5,7 +5,7 @@ from ... import state, studio
 
 
 class Macros(MacrosTemplate):
-    """Studio -> Macros: how much of the VBA runs, then every module with its procedures (Items/ModuleCard)."""
+    """Studio -> Macros: how much of the VBA runs, then every module with its procedures and what each does in plain words (Items/ModuleCard)."""
 
     def __init__(self, **properties):
         super().__init__(**properties)

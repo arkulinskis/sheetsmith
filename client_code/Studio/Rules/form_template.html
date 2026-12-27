@@ -9,6 +9,12 @@
     <p class="muted" anvil:name="no_rules">No data validation rules in this workbook.</p>
   </div>
   <div class="ui-card st-block">
+    <h2 class="st-h">Input guards</h2>
+    <p class="muted" anvil:name="guards_note">Extra checks, suggested from what your lists hold today. Each is off until you switch it on: Warn tells people and lets them save, Refuse doesn't. They count for typing, pasting, macros and Excel alike, and you can change them later inside the app.</p>
+    <anvil-component type="RepeatingPanel" name="guards_panel" prop:item_template="Sheetsmith.Items.GuardRow"></anvil-component>
+    <p class="muted" anvil:name="no_guards">Nothing to suggest. A list needs at least 8 rows before a pattern shows.</p>
+  </div>
+  <div class="ui-card st-block">
     <h2 class="st-h">Conditional formats <anvil-component type="Label" name="formats_count" prop:role='["badge", "t-inline"]'></anvil-component></h2>
     <p class="muted" anvil:name="formats_note">The same colours show up on rows, cards and cells in the app, and they follow tables as they grow.</p>
     <div class="st-rtable" anvil:name="formats_table">

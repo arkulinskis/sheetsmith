@@ -25,5 +25,6 @@ class ProjectCard(ProjectCardTemplate):
         self.chips.items = [{"text": c} for c in chips if c]
         self.chips.visible = any(chips)
         self.when.text = "Example" if p.get("example") else "Changed " + state.ago(p.get("updated"))
+        self.dl_part.visible = not p.get("example")
         self.downloads.text = str(p.get("downloads") or 0)
         state.set_attr(self.downloads, "aria-label", state.plural(p.get("downloads") or 0, "download"))

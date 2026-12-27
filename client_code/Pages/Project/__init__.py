@@ -5,7 +5,7 @@ from anvil.js import window
 from ._anvil_designer import ProjectTemplate
 from ... import lifetime, router, ss, state, studio
 
-TABS = ["overview", "screens", "rules", "macros", "preview", "get"]
+TABS = ["overview", "proof", "screens", "rules", "macros", "preview", "get"]
 
 
 def _fmt_size(n):
@@ -22,7 +22,7 @@ class Project(ProjectTemplate):
         super().__init__(**properties)
         self.pid = args[0] if args else ""
         self.tab = args[1] if len(args) > 1 and args[1] in TABS else "overview"
-        self.tabs = {"overview": self.t_overview, "screens": self.t_screens, "rules": self.t_rules,
+        self.tabs = {"overview": self.t_overview, "proof": self.t_proof, "screens": self.t_screens, "rules": self.t_rules,
                      "macros": self.t_macros, "preview": self.t_preview, "get": self.t_get}
         state.heading(self.title, 1)
         state.live(self.saved)
@@ -110,6 +110,9 @@ class Project(ProjectTemplate):
         if self.tab == "overview":
             from ...Studio.Overview import Overview
             self.body.add_component(Overview())
+        elif self.tab == "proof":
+            from ...Studio.Proof import Proof
+            self.body.add_component(Proof())
         elif self.tab == "screens":
             from ...Studio.Screens import Screens
             self.body.add_component(Screens())

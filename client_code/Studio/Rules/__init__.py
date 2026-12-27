@@ -5,7 +5,7 @@ from ... import studio
 
 
 class Rules(RulesTemplate):
-    """Studio -> Rules: data validation, conditional formats, the formula functions used, named ranges."""
+    """Studio -> Rules: data validation, input guards (settings["guards"]), conditional formats, the formula functions used, named ranges."""
 
     def __init__(self, **properties):
         super().__init__(**properties)
@@ -17,6 +17,9 @@ class Rules(RulesTemplate):
         for el in (self.rules_note, self.rules_table):
             el.visible = bool(rules)
         self.no_rules.visible = not rules
+        guards = st.view("guards")
+        self.guards_panel.items = guards
+        self.guards_note.visible, self.no_guards.visible = bool(guards), not guards
         self.formats_panel.items = formats
         for el in (self.formats_note, self.formats_table):
             el.visible = bool(formats)

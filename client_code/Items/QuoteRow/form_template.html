@@ -1,0 +1,7 @@
+<div class="ad-table ad-quote-row">
+  <a anvil:name="link" href="#admin/quotes"><anvil-component type="Label" name="title" prop:role='["strong", "t"]' bind:text="self.item['title']"></anvil-component></a>
+  <anvil-component type="Label" name="email" prop:role='["ad-email"]' bind:text="self.item['email'] or ''"></anvil-component>
+  <div><anvil-component type="Label" name="status" prop:role='["badge"]'></anvil-component></div>
+  <anvil-component type="Label" name="amount" prop:role='["num"]'></anvil-component>
+  <anvil-component type="Label" name="changed" prop:role='["fine-print"]'></anvil-component>
+</div>

@@ -120,6 +120,22 @@ def month_year(iso):
     return "%s %s" % (MONTHS_LONG[int(m) - 1], y)
 
 
+def date_words(iso):
+    """'2026-12-26T09:00:00Z' -> '26 December 2026' (this browser's day)."""
+    d = window.Date.parse(iso) if iso else None
+    if d is None or d != d:
+        return ""
+    t = anvil.js.new(window.Date, d)
+    return "%d %s %d" % (t.getDate(), MONTHS_LONG[int(t.getMonth())], t.getFullYear())
+
+
+def money(cents, currency="USD"):
+    """50000 -> '$500', 12050 -> '$120.50'. The currency is named when it isn't US dollars."""
+    whole, rest = divmod(int(cents or 0), 100)
+    n = "{:,}".format(whole) + (".%02d" % rest if rest else "")
+    return {"USD": "$%s", "CAD": "$%s CAD", "EUR": "\u20ac%s"}.get(currency, "%%s %s" % currency) % n
+
+
 def ago(iso):
     """'3 days ago' from an ISO time, using the browser clock."""
     if not iso:

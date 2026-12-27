@@ -5,6 +5,7 @@
       <nav class="ui-tabs">
         <a href="#admin/overview" anvil:name="tab_overview"><i class="ic ic-grid"></i>Overview</a>
         <a href="#admin/projects" anvil:name="tab_projects"><i class="ic ic-layers"></i>Projects</a>
+        <a href="#admin/quotes" anvil:name="tab_quotes"><i class="ic ic-receipt"></i>Quotes</a>
         <a href="#admin/feedback" anvil:name="tab_feedback"><i class="ic ic-inbox"></i>Feedback</a>
         <a href="#admin/users" anvil:name="tab_users"><i class="ic ic-users"></i>Users</a>
         <a href="#admin/demo" anvil:name="tab_demo"><i class="ic ic-database"></i>Demo data</a>
@@ -15,6 +16,7 @@
           <a class="ui-card ui-stat ad-stat" href="#admin/users"><anvil-component type="Label" name="s_users" prop:role='["stat-num"]'></anvil-component><span>people signed up</span></a>
           <a class="ui-card ui-stat ad-stat" href="#admin/users"><anvil-component type="Label" name="s_admins" prop:role='["stat-num"]'></anvil-component><anvil-component type="Label" name="s_admins_label" prop:role='["fine-print"]'></anvil-component></a>
           <a class="ui-card ui-stat ad-stat" href="#admin/feedback"><anvil-component type="Label" name="s_feedback" prop:role='["stat-num"]'></anvil-component><span>new feedback</span></a>
+          <a class="ui-card ui-stat ad-stat" href="#admin/quotes"><anvil-component type="Label" name="s_quotes" prop:role='["stat-num"]'></anvil-component><span>quotes asked for</span></a>
           <a class="ui-card ui-stat ad-stat" href="#admin/projects"><anvil-component type="Label" name="s_projects" prop:role='["stat-num"]'></anvil-component><span>projects</span></a>
           <a class="ui-card ui-stat ad-stat" href="#admin/projects"><anvil-component type="Label" name="s_downloads" prop:role='["stat-num"]'></anvil-component><span>apps downloaded</span></a>
         </div>
@@ -34,6 +36,16 @@
           <i class="ic ic-layers"></i>
           <h2>No projects yet</h2>
           <p>Projects people save show up here.</p>
+        </div>
+      </div>
+
+      <div anvil:name="quotes_part">
+        <div class="ad-table ad-quote-head" anvil:name="quotes_head"><b>Quote for</b><b>Client</b><b>Status</b><b>Total</b><b>Changed</b></div>
+        <anvil-component type="RepeatingPanel" name="quotes_panel" prop:item_template="Sheetsmith.Items.QuoteRow"></anvil-component>
+        <div class="ui-empty" anvil:name="no_quotes">
+          <i class="ic ic-receipt"></i>
+          <h2>No quotes yet</h2>
+          <p>People ask for one at the end of a project's Overview. To write one yourself, open a project from the Projects tab and choose Write a quote there.</p>
         </div>
       </div>
 

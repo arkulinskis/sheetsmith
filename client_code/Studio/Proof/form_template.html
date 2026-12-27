@@ -1,0 +1,65 @@
+<div class="st-tab pf">
+  <section class="pf-top">
+    <anvil-component type="Label" name="answer" prop:role='["rv-answer"]'></anvil-component>
+    <anvil-component type="Label" name="line" prop:role='["rv-line"]'></anvil-component>
+    <anvil-component type="Label" name="more" prop:role='["fine-print"]'></anvil-component>
+    <div anvil:name="diff_part">
+      <h3 class="st-h">The differences</h3>
+      <p class="muted"><anvil-component type="Label" name="causes" prop:role='["t"]'></anvil-component></p>
+      <div class="pf-list">
+        <div class="pf-row pf-head" aria-hidden="true"><span>Cell</span><span>Excel stored</span><span>Sheetsmith</span><span>Why</span></div>
+        <anvil-component type="RepeatingPanel" name="diff_panel" prop:item_template="Sheetsmith.Items.ProofDiff"></anvil-component>
+      </div>
+    </div>
+    <details class="pf-digits" anvil:name="digits_part">
+      <summary><anvil-component type="Label" name="digits_head" prop:role='["t"]'></anvil-component></summary>
+      <div class="pf-list">
+        <div class="pf-row pf-head" aria-hidden="true"><span>Cell</span><span>Excel stored</span><span>Sheetsmith</span><span></span></div>
+        <anvil-component type="RepeatingPanel" name="digits_panel" prop:item_template="Sheetsmith.Items.ProofDiff"></anvil-component>
+      </div>
+    </details>
+    <div class="ui-row pf-acts">
+      <anvil-component type="Button" name="all_button" prop:role='["btn"]'></anvil-component>
+      <anvil-component type="Button" name="csv_button" prop:text="Download the list (.csv)" prop:role='["btn", "ic-download"]'></anvil-component>
+    </div>
+  </section>
+
+  <section class="pf-try" anvil:name="try_part">
+    <div>
+      <h2 class="st-h">Try your own numbers</h2>
+      <p class="muted">Put a value in one of the workbook's cells and see which results move.</p>
+      <anvil-component type="RepeatingPanel" name="inputs_panel" prop:item_template="Sheetsmith.Items.ProofInput"></anvil-component>
+      <anvil-component type="Button" name="add_button" prop:text="Another cell" prop:role='["btn", "btn-sm", "btn-ghost", "ic-plus"]'></anvil-component>
+      <anvil-component type="Label" name="problem" prop:role='["msg-error"]'></anvil-component>
+    </div>
+    <div class="pf-changes">
+      <anvil-component type="Label" name="try_line" prop:role='["strong"]'></anvil-component>
+      <div anvil:name="changes_part"><anvil-component type="RepeatingPanel" name="changes_panel" prop:item_template="Sheetsmith.Items.ProofChange"></anvil-component></div>
+    </div>
+  </section>
+  <p class="muted" anvil:name="no_places">There is no cell with a number to change in this workbook.</p>
+
+  <section class="pf-excel">
+    <h2 class="st-h">Let your own Excel be the judge</h2>
+    <div class="pf-steps">
+      <div>
+        <h3>Take a test workbook</h3>
+        <p class="muted">A copy of your workbook with your numbers in it and all the old results taken out. Whatever is in it when it comes back, Excel has calculated.</p>
+        <anvil-component type="Button" name="test_button" prop:text="Download the test workbook" prop:role='["btn", "btn-primary", "ic-download"]'></anvil-component>
+      </div>
+      <div>
+        <h3>Open it in Excel and save it</h3>
+        <p class="muted">Choose Enable Editing if Excel asks for it. If the workbook uses its own VBA functions, enable the macros as well.</p>
+      </div>
+      <div>
+        <h3>Bring it back</h3>
+        <anvil-component type="Sheetsmith.Components.DropZone" name="drop" prop:title="Drop the saved test workbook" prop:sub="It is read and compared, not kept."></anvil-component>
+      </div>
+    </div>
+    <div class="pf-back" anvil:name="back_part">
+      <anvil-component type="Label" name="back_answer" prop:role='["st-h2"]'></anvil-component>
+      <anvil-component type="Label" name="back_line" prop:role='["rv-line"]'></anvil-component>
+      <div class="pf-list"><anvil-component type="RepeatingPanel" name="back_panel" prop:item_template="Sheetsmith.Items.ProofDiff"></anvil-component></div>
+    </div>
+  </section>
+</div>

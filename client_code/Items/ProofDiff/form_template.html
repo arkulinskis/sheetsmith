@@ -1,0 +1,6 @@
+<div class="pf-row">
+  <div><anvil-component type="Label" name="place" prop:role='["pf-place"]' bind:text="self.item['place']"></anvil-component><anvil-component type="Label" name="formula" prop:role='["st-src"]'></anvil-component></div>
+  <div class="pf-val"><i>Excel stored</i><anvil-component type="Label" name="stored" prop:role='["pf-num"]' bind:text="self.item['stored']"></anvil-component></div>
+  <div class="pf-val"><i>Sheetsmith</i><anvil-component type="Label" name="ours" prop:role='["pf-num"]' bind:text="self.item['ours']"></anvil-component></div>
+  <anvil-component type="Label" name="cause" prop:role='["pf-why"]' bind:text="self.item.get('cause') or ''"></anvil-component>
+</div>

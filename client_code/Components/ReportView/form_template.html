@@ -13,7 +13,13 @@ help_text: |
   </div>
   <anvil-component type="RepeatingPanel" name="counts" prop:item_template="Sheetsmith.Items.StatTile" prop:role='["st-stats"]'></anvil-component>
   <anvil-component type="Sheetsmith.Components.SheetFold" name="fold"></anvil-component>
-  <div class="rv-notes">
+  <p class="rv-proof" anvil:name="proof_part"><i class="ic ic-check"></i><span><anvil-component type="Label" name="proof_lead" prop:role='["strong", "t"]'></anvil-component> <anvil-component type="Label" name="proof_text" prop:role='["t"]'></anvil-component></span></p>
+  <div class="rv-notes" anvil:name="health_part">
+    <h2 class="st-h">Workbook health check</h2>
+    <p class="hc-effort"><anvil-component type="Label" name="effort" prop:role='["strong", "t"]'></anvil-component> <anvil-component type="Label" name="effort_why" prop:role='["t"]'></anvil-component></p>
+    <anvil-component type="RepeatingPanel" name="groups_panel" prop:item_template="Sheetsmith.Items.HealthGroup"></anvil-component>
+  </div>
+  <div class="rv-notes" anvil:name="notes_part">
     <h2 class="st-h">What to check</h2>
     <anvil-component type="RepeatingPanel" name="notes_panel" prop:item_template="Sheetsmith.Items.NoteRow" prop:role='["st-notes"]'></anvil-component>
     <p class="muted" anvil:name="no_notes">Nothing. Every formula, rule and macro in this workbook is supported.</p>
