@@ -246,7 +246,11 @@ def build_xlsx(spec):
                '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>')
     z.writestr("docProps/core.xml",
                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
-               'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>%s</dc:title><dc:creator>Sheetsmith examples</dc:creator></cp:coreProperties>' % _x(spec.get("title", "")))
+               'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>%s</dc:title><dc:creator>Sheetsmith examples</dc:creator>%s</cp:coreProperties>'
+               % (_x(spec.get("title", "")), '<dcterms:modified xsi:type="dcterms:W3CDTF">%s</dcterms:modified>' % spec["stored_at"] if spec.get("stored") else ""))
+    if spec.get("stored"):
+        z.writestr("docProps/app.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Excel</Application></Properties>')
+        ct.append('<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>')
     ct.append("</Types>")
     z.writestr("[Content_Types].xml", "".join(ct))
     z.close()
@@ -610,7 +614,9 @@ def quote(today):
     ws_s = {"name": "Quotes", "code": "Sheet3", "cells": {"A1": "Saved quotes"}, "styles": {"A1": "title"}, "widths": {"A": 12, "B": 20, "C": 16, "D": 10, "E": 12}}
     _rows(ws_s, 3, ["Date", "Client", "Flooring", "Area", "Total"], qs, {"Date": "date", "Total": "money"})
     ws_s["tables"] = [{"name": "Quotes", "ref": "A3:E%d" % (3 + len(qs)), "columns": ["Date", "Client", "Flooring", "Area", "Total"]}]
-    return {"title": "Northgate Floors quote", "sheets": [ws_q, ws_s, ws_p], "names": [("LabourRate", "Prices!$F$3")],
+    # what real Excel gives for these formulas, so the example can show the side-by-side proof (tools/testing/make_proof_demo.py prints them)
+    stored = {"Quote": {"B11": 15.12, "B12": 1064.448, "B13": 585.0, "B14": 1649.448, "B15": -82.47, "B16": 234.65, "B18": 1801.6280000000002}}
+    return {"title": "Northgate Floors quote", "stored": stored, "stored_at": "2026-12-26T12:00:00Z", "sheets": [ws_q, ws_s, ws_p], "names": [("LabourRate", "Prices!$F$3")],
             "vba": [{"name": "Module1", "kind": "standard", "code": QUOTE_VBA}, {"name": "Sheet1", "kind": "document", "code": ""},
                     {"name": "Sheet2", "kind": "document", "code": ""}, {"name": "Sheet3", "kind": "document", "code": ""}, {"name": "ThisWorkbook", "kind": "document", "code": ""}]}
 

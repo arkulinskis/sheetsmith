@@ -233,6 +233,17 @@
   /* The numbers of a proof for the shared report: no places, no values. */
   SS.proofCounts = function (p) { return { total: p.total, same: p.nsame, digits: p.ndigits, diff: p.ndiff, none: p.none, by: p.by, causes: (p.causes || []).map(function (c) { return { label: c.label, n: c.n }; }) }; };
 
+  /* The landing page: one combination of the example quote. Excel's answers were stored beforehand (ss-proof-demo.json,
+     made by tools/testing/make_proof_demo.py), ours are calculated here and now. */
+  SS.proofAsk = function (demo, pickd) {
+    var c = demo.calc || (demo.calc = new Calc(demo.bp)), key = [JSON.stringify(pickd[0]), JSON.stringify(pickd[1]), pickd[2], JSON.stringify(pickd[3])].join('|'), known = demo.answers[key];
+    ['B4', 'B5', 'B6', 'B8'].forEach(function (a, i) { c.put('Quote', a, { v: pickd[i] }); });
+    return { key: key, rows: demo.cells.map(function (a, i) {
+      var ours = c.value('Quote', a), cells = demo.bp.sheets.filter(function (s) { return s.name === 'Quote'; })[0].cells, st = cells[a].s != null ? demo.bp.styles[cells[a].s] : null, z = st && st.z;
+      return { cell: a, label: leftText(cells, SE.parseA1(a)), f: '=' + cells[a].f, excel: known ? show(known[i], z, ours) : '', ours: show(ours, z, known && known[i]), how: known ? compare(known[i], ours) : 'none', full: known ? exact(known[i]) + ' / ' + exact(ours) : '' };
+    }) };
+  };
+
   /* ---------------------------------------------------------------- health */
   function places(list, max) { var a = list.slice(0, max || 4).join(', '); return a + (list.length > (max || 4) ? ' and ' + (list.length - (max || 4)) + ' more' : ''); }
   SS.healthView = function (bp, st) {

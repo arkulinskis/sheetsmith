@@ -317,6 +317,13 @@ var VV = function (a, s) { var p = SE.parseA1(a); return wbv.value(s || 'Orders'
   eq(pr.nsame + pr.ndigits + pr.ndiff + pr.none, pr.total, 'proof: nothing is left out of the count');
   var wrong = JSON.parse(JSON.stringify(book)); wrong.sheets[0].cells.A2.v = 1234;
   eq(SS.proof(wrong).diff.some(function (d) { return d.place === 'F!A2' && d.stored === '1234'; }), true, 'proof: a wrong value is listed, never rounded away');
+  /* the landing page's example: 216 combinations, each calculated by real Excel */
+  var demo = JSON.parse(fs.readFileSync(path.join(A, 'ss-proof-demo.json'), 'utf8')), off = [];
+  Object.keys(demo.answers).forEach(function (key) {
+    var p = key.split('|'), ours = SS.proofAsk(demo, [+p[0], +p[1], p[2], +p[3]]);
+    ours.rows.forEach(function (row, i) { if (row.how === 'diff') off.push(key + ' ' + demo.cells[i]); });
+  });
+  eq(off, [], 'proof: the landing page example');
   /* causes, a typed-over column, a cell that only follows, test values */
   var small = { file: { saved: '2026-03-02T12:00:00Z' }, app: { screens: [] }, styles: [], names: [], vba: [], warnings: [], sheets: [{ name: 'S', cells: { A1: { v: 'Rate' }, B1: { v: 5 }, B2: { f: 'NOTYET(B1)', v: 7 }, B3: { f: 'B2+1', v: 8 }, B4: { f: 'B1*2', v: 10 }, B5: { f: 'TODAY()', v: 40000 }, B6: { f: "[1]Data!A1", v: 3 }, B7: { f: 'B1' },
     D1: { v: 'Qty' }, E1: { v: 'Double' }, D2: { v: 1 }, E2: { f: '[@Qty]*2', v: 2 }, D3: { v: 2 }, E3: { v: 99 }, D4: { v: 3 }, E4: { f: '[@Qty]*3', v: 9 } } }],
