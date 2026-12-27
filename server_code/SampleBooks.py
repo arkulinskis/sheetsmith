@@ -61,6 +61,17 @@ def _x(s):
     return escape(str(s), {'"': "&quot;"})
 
 
+NEW_FNS = re.compile(r"(?<![\w.])(XLOOKUP|TEXTJOIN|CONCAT|IFS|SWITCH|MAXIFS|MINIFS)(?=\()")
+
+
+def _file_formula(f, table=None):
+    """A formula the way Excel keeps it in a file: [@Item] -> Orders[[#This Row],[Item]], XLOOKUP -> _xlfn.XLOOKUP.
+    (Excel refuses to open a file that has them the way people type them.)"""
+    if table:
+        f = re.sub(r"\[@(?:\[([^\]]+)\]|([^\]\[]+))\]", lambda m: "%s[[#This Row],[%s]]" % (table, m.group(1) or m.group(2)), f)
+    return NEW_FNS.sub(r"_xlfn.\1", f)
+
+
 def build_xlsx(spec):
     """spec: {title, sheets: [{name, code, cells: {A1: value | "=formula"}, styles: {A1: style}, widths, validations,
     cf, tables: [{name, ref, columns, calc: {col: formula}, totals: {col: fn | "label:Text"}}], buttons}], names, vba}"""
@@ -95,6 +106,8 @@ def build_xlsx(spec):
         rels = []
         cells = sh.get("cells", {})
         styles = sh.get("styles", {})
+        areas = [(t["name"], W.parse_range(t["ref"])) for t in sh.get("tables") or []]
+        stored = (spec.get("stored") or {}).get(sh["name"], {})  # results calculated by Excel itself, for the examples that have them
         rows = {}
         for ref in set(cells) | set(styles):
             p = W.parse_ref(ref)
@@ -109,7 +122,8 @@ def build_xlsx(spec):
                 if v is None:
                     cs.append('<c r="%s"%s/>' % (ref, sa))
                 elif isinstance(v, str) and v.startswith("="):
-                    cs.append('<c r="%s"%s><f>%s</f></c>' % (ref, sa, _x(v[1:])))
+                    tb = next((n2 for n2, a in areas if a[0] <= r <= a[2] and a[1] <= c <= a[3]), None)
+                    cs.append('<c r="%s"%s><f>%s</f>%s</c>' % (ref, sa, _x(_file_formula(v[1:], tb)), "<v>%r</v>" % stored[ref] if ref in stored else ""))
                 elif isinstance(v, bool):
                     cs.append('<c r="%s"%s t="b"><v>%d</v></c>' % (ref, sa, 1 if v else 0))
                 elif isinstance(v, (int, float)):
@@ -166,7 +180,7 @@ def build_xlsx(spec):
                     elif tot:
                         a += ' totalsRowFunction="%s"' % tot
                     calc = (t.get("calc") or {}).get(cname)
-                    inner = "<calculatedColumnFormula>%s</calculatedColumnFormula>" % _x(calc) if calc else ""
+                    inner = "<calculatedColumnFormula>%s</calculatedColumnFormula>" % _x(_file_formula(calc, t["name"])) if calc else ""
                     tcols.append('<tableColumn id="%d" name="%s"%s>%s</tableColumn>' % (j + 1, _x(cname), a, inner))
                 z.writestr("xl/tables/table%d.xml" % table_no,
                            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -517,7 +531,7 @@ def tools(today):
         ws_loans["cells"]["H%d" % r] = "=" + calc["Fee"]
     ws_loans["tables"] = [{"name": "Loans", "ref": "A3:H%d" % (3 + len(loans)), "columns": loan_cols, "calc": calc}]
     ws_loans["validations"] = [
-        {"type": "list", "sqref": "A4:A300", "f1": "Tools[Tool]", "blank": False, "prompt": "Which tool is going out?"},
+        {"type": "list", "sqref": "A4:A300", "f1": "ToolNames", "blank": False, "prompt": "Which tool is going out?"},
         {"type": "custom", "sqref": "C4:C300", "f1": 'ISNUMBER(SEARCH("@",C4))', "blank": True, "error": "That doesn't look like an email address.", "errorTitle": "Email"},
         {"type": "date", "op": "between", "sqref": "D4:D300", "f1": "DATE(2020,1,1)", "f2": "TODAY()+1", "blank": False, "error": "The loan date can't be in the future."},
     ]
@@ -530,7 +544,7 @@ def tools(today):
                ("Hana Sato", "hana.s@example.org", "438-555-0179", d(-12), "New member")]
     ws_members = {"name": "Members", "code": "Sheet3", "widths": {"A": 18, "B": 24, "C": 14, "D": 12, "E": 26}}
     _rows(ws_members, 1, ["Name", "Email", "Phone", "Joined", "Notes"], members, {"Joined": "date"})
-    return {"title": "Fernhill Tool Library", "sheets": [ws_loans, ws_tools, ws_members],
+    return {"title": "Fernhill Tool Library", "sheets": [ws_loans, ws_tools, ws_members], "names": [("ToolNames", "Tools[Tool]")],  # (Excel takes a table's column in a dropdown only through a name)
             "vba": [{"name": "Module1", "kind": "standard", "code": TOOLS_VBA}, {"name": "Sheet2", "kind": "document", "code": TOOLS_LOANS_VBA},
                     {"name": "Sheet1", "kind": "document", "code": ""}, {"name": "Sheet3", "kind": "document", "code": ""},
                     {"name": "ThisWorkbook", "kind": "document", "code": ""}]}

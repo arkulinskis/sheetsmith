@@ -305,6 +305,34 @@ var VV = function (a, s) { var p = SE.parseA1(a); return wbv.value(s || 'Orders'
   wbv.setCell('Orders', 4, 7, '=F(3)');
   eq(VV('G4'), '10,7,4,1,192|318FalseTrue', 'loops with Step, Do...Loop Until, operators');
 
+  /* 240 formulas against the values real Excel gave for them (excel_answers.json), through the studio's own proof */
+  global.document = { querySelector: function () { return null; }, querySelectorAll: function () { return []; } };
+  var fs = require('fs'), A = path.join(__dirname, '..', '..', 'theme', 'assets'); global.window = global; global.SE = SE; SE.vba = SE.vba || VB;
+  (0, eval)(fs.readFileSync(path.join(A, 'ss-builder.js'), 'utf8')); (0, eval)(fs.readFileSync(path.join(A, 'ss-proof.js'), 'utf8'));
+  var known = JSON.parse(fs.readFileSync(path.join(__dirname, 'excel_answers.json'), 'utf8')).cells;
+  var book = { file: { saved: '2026-12-27T00:59:45Z' }, app: { screens: [] }, sheets: [{ name: 'F', cells: known }], tables: [], names: [], styles: [], vba: [] };
+  var pr = SS.proof(book), KNOWN_DIFF = { 'CELL("row",K3)': 1 };
+  eq(pr.total, 240, 'proof: every formula is compared');
+  eq(pr.diff.filter(function (d) { return d.kind !== 'near' && !KNOWN_DIFF[d.f]; }).map(function (d) { return d.f + ': Excel ' + d.stored + ', ours ' + d.ours; }), [], 'proof: the engine gives what Excel gave');
+  eq(pr.nsame + pr.ndigits + pr.ndiff + pr.none, pr.total, 'proof: nothing is left out of the count');
+  var wrong = JSON.parse(JSON.stringify(book)); wrong.sheets[0].cells.A2.v = 1234;
+  eq(SS.proof(wrong).diff.some(function (d) { return d.place === 'F!A2' && d.stored === '1234'; }), true, 'proof: a wrong value is listed, never rounded away');
+  /* causes, a typed-over column, a cell that only follows, test values */
+  var small = { file: { saved: '2026-03-02T12:00:00Z' }, app: { screens: [] }, styles: [], names: [], vba: [], warnings: [], sheets: [{ name: 'S', cells: { A1: { v: 'Rate' }, B1: { v: 5 }, B2: { f: 'NOTYET(B1)', v: 7 }, B3: { f: 'B2+1', v: 8 }, B4: { f: 'B1*2', v: 10 }, B5: { f: 'TODAY()', v: 40000 }, B6: { f: "[1]Data!A1", v: 3 }, B7: { f: 'B1' },
+    D1: { v: 'Qty' }, E1: { v: 'Double' }, D2: { v: 1 }, E2: { f: '[@Qty]*2', v: 2 }, D3: { v: 2 }, E3: { v: 99 }, D4: { v: 3 }, E4: { f: '[@Qty]*3', v: 9 } } }],
+    tables: [{ name: 'T', sheet: 'S', ref: 'D1:E4', header: true, columns: [{ name: 'Qty' }, { name: 'Double', calc: '[@Qty]*2' }] }] };
+  var q = SS.proof(small), k = {}; q.diff.forEach(function (d) { k[d.place] = d.kind; });
+  eq(k, { 'S!B2': 'missing', 'S!B5': 'clock', 'S!B6': 'link', 'S!E4': 'own', 'S!B3': 'follows' }, 'proof: each difference has its cause');
+  eq([q.none, q.total, q.nsame], [1, 9, 3], 'proof: formulas without a stored value are counted on their own');
+  eq(SS.proofTry(small, [{ s: 'S', a: 'B1', v: 6 }]).changed.map(function (c) { return [c.place, c.before, c.after]; }), [['S!B4', '10', '12'], ['S!B7', '5', '6']], 'proof: test values show what changes');
+  eq(SS.healthView(small, {}).groups.map(function (g) { return g.n; }), [0, 1, 1, 1], 'health check: groups');
+  /* sums over lists only count row by row where Excel does */
+  var arr = new SE.WB({ sheets: [{ name: 'S', cells: { A1: { v: 1 }, A2: { v: 5 }, B1: { v: 10 }, B2: { v: 20 }, C1: { f: 'SUM((A1:A2>1)*B1:B2)' }, C2: { f: 'SUM((A1:A2>1)*B1:B2)', arr: 1 }, C3: { f: 'SUMPRODUCT((A1:A2>1)*B1:B2)' } } }], tables: [], names: [] });
+  eq([1, 2, 3].map(function (r) { return arr.value('S', r, 3); }), [0, 20, 20], 'lists: an array formula, a plain one, SUMPRODUCT');
+  /* a macro in plain words */
+  var nt = VB.notes([{ name: 'M', kind: 'standard', code: 'Sub Done()\n  If MsgBox("Sure?", vbYesNo) = vbNo Then Exit Sub\n  Sheets("S").Range("B1").Value = 1\n  Shell "x"\nEnd Sub' }], small).done;
+  eq([/Sure\?/.test(nt.text), /S/.test(nt.sheets.join()), /line 4/i.test(nt.text)], [true, true, true], 'macro notes: asks, changes and what isn\'t understood: ' + nt.text);
+
   console.log(fails ? fails + ' FAILED of ' + count : 'ALL OK (' + count + ' engine checks)');
   process.exit(fails ? 1 : 0);
 })().catch(function (e) { console.log('EXCEPTION', e && e.stack || e); process.exit(1); });

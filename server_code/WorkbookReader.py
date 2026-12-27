@@ -14,6 +14,7 @@ import re
 import zipfile
 import io
 import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 
 from . import VbaReader
 
@@ -27,6 +28,7 @@ NS = {
     "x14": "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
     "xm": "http://schemas.microsoft.com/office/excel/2006/main",
     "dc": "http://purl.org/dc/elements/1.1/",
+    "dcterms": "http://purl.org/dc/terms/",
 }
 M = "{%s}" % NS["m"]
 R_ID = "{%s}id" % NS["r"]
@@ -418,6 +420,12 @@ def read_sheet(pkg, path, strings, xfs, dxfs, theme, warnings, budget):
                         ftext = shift_formula(base, r - r0, ci - c0)
                 if ftext.strip():
                     cell["f"] = clean_formula(ftext)
+                    if v_el is not None and not v_el.text and t == "str":
+                        cell["e"] = 1  # the stored result is an empty text (not the same as no stored result)
+                    if f_el.get("t") == "array":
+                        cell["arr"] = 1  # calculated as a list, not as "the value on my row"
+                    if f_el.get("t") == "array" and ":" in (f_el.get("ref") or ""):
+                        cell["ar"] = f_el.get("ref")
             val = None
             if t == "s" and v_el is not None:
                 try:
@@ -560,6 +568,7 @@ def read_table(pkg, path, sheet_name, tid):
         calc = tc.find("m:calculatedColumnFormula", NS)
         tot = tc.find("m:totalsRowFormula", NS)
         cols.append({"name": tc.get("name") or "Column", "calc": clean_formula(calc.text) if calc is not None and calc.text else None,
+                     "arr": 1 if calc is not None and calc.get("array") in ("1", "true") else 0,
                      "totalsFn": tc.get("totalsRowFunction") or None, "totalsLabel": tc.get("totalsRowLabel") or None,
                      "totalsFormula": clean_formula(tot.text) if tot is not None and tot.text else None})
     style = root.find("m:tableStyleInfo", NS)
@@ -630,6 +639,7 @@ def read_workbook(data, filename="Workbook.xlsx"):
         sheets.append(s)
     if not sheets:
         raise WorkbookError("This workbook has no worksheets.")
+    _short_refs(sheets, tables)
     names = []
     for dn in wb.findall("m:definedNames/m:definedName", NS):
         nm = dn.get("name") or ""
@@ -648,6 +658,7 @@ def read_workbook(data, filename="Workbook.xlsx"):
         t = core.find("dc:title", NS)
         title = t.text.strip() if t is not None and t.text and t.text.strip() else None
     base = re.sub(r"\.(xlsx|xlsm|xltx|xltm)$", "", filename or "Workbook", flags=re.I)
+    made = saved_by(pkg, core, wb, wbpr)
     vba = []
     vba_path = next((t for typ, t in wb_rels.values() if typ == "vbaProject"), "xl/vbaProject.bin")
     if pkg.has(vba_path):
@@ -675,9 +686,11 @@ def read_workbook(data, filename="Workbook.xlsx"):
         warnings.append("Pivot tables are kept as plain values (they won't refresh in the app).")
     if any(n.startswith("xl/charts/") for n in pkg.names):
         warnings.append("Charts aren't converted yet.")
+    if made.get("d1904"):
+        warnings.append("This workbook counts its dates from 1904 (an old Mac setting), so its dates come out 4 years early. Switch that off in Excel's options first.")
     return {
         "version": 1,
-        "file": {"name": filename, "size": len(data), "macros": bool(vba)},
+        "file": dict({"name": filename, "size": len(data), "macros": bool(vba)}, **made),
         "title": title or prettify(base),
         "themeColor": "#" + theme[4],
         "workbookCode": wb_code,
@@ -688,6 +701,53 @@ def read_workbook(data, filename="Workbook.xlsx"):
         "vba": vba,
         "warnings": sorted(set(warnings), key=warnings.index),
     }
+
+
+def _short_refs(sheets, tables):
+    """Inside its own table, Orders[[#This Row],[Qty]] becomes [@Qty], the way people type and read it."""
+    by_name = {s["name"]: s["cells"] for s in sheets}
+    for t in tables:
+        long = re.compile(re.escape(t["name"]) + r"\[\[#This Row\],\s*\[([^\]\[']+)\]\]", re.I)
+        short = lambda f: long.sub(lambda m: "[@%s]" % m.group(1) if re.match(r"^\w+$", m.group(1)) else "[@[%s]]" % m.group(1), f)
+        for c in t["columns"]:
+            if c["calc"]:
+                c["calc"] = short(c["calc"])
+        area, cells = parse_range(t["ref"]), by_name.get(t["sheet"], {})
+        if area:
+            for ref, cell in cells.items():
+                if cell.get("f") and "[#This Row]" in cell["f"]:
+                    r, c = parse_ref(ref)
+                    if area[0] <= r <= area[2] and area[1] <= c <= area[3]:
+                        cell["f"] = short(cell["f"])
+
+
+def saved_by(pkg, core, wb, wbpr):
+    """What the proof and the health check need to know about the file: when it was saved and by which program, whether it
+    calculates by hand, and which other workbooks it reads. Never who saved it."""
+    out = {}
+    m = core.find("dcterms:modified", NS) if core is not None else None
+    if m is not None and re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", (m.text or "").strip()):
+        out["saved"] = m.text.strip()[:19] + "Z"
+    app = pkg.xml("docProps/app.xml")
+    a = app.find("{http://schemas.openxmlformats.org/officeDocument/2006/extended-properties}Application") if app is not None else None
+    if a is not None and a.text:
+        out["app"] = re.sub(r"\s+", " ", a.text).strip()[:60]
+    calc = wb.find("m:calcPr", NS)
+    if calc is not None and calc.get("calcMode") == "manual":
+        out["manual"] = True
+    if calc is not None and calc.get("iterate") in ("1", "true"):
+        out["iterate"] = True
+    if wbpr is not None and wbpr.get("date1904") in ("1", "true"):
+        out["d1904"] = True
+    links = []
+    for n in sorted((x for x in pkg.names if re.match(r"^xl/externalLinks/externalLink\d+\.xml$", x)), key=lambda x: int(re.sub(r"\D", "", x))):
+        d, b = posixpath.split(n)
+        root = pkg.xml(posixpath.join(d, "_rels", b + ".rels"))
+        target = next((e.get("Target") or "" for e in root), "") if root is not None else ""
+        links.append(unquote(target).replace("\\", "/").rsplit("/", 1)[-1][:120] or "another file")
+    if links:
+        out["links"] = links[:20]
+    return out
 
 
 def prettify(base):

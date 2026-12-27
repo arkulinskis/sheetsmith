@@ -218,7 +218,7 @@
       return (pre + v.toExponential(dec).toUpperCase().replace(/E([+-])(\d)$/, 'E$10$2') + post).trim();
     }
     var m = /(,+)$/.exec(num);
-    if (m && num.indexOf('.') < 0) { v = v / Math.pow(1000, m[1].length); num = num.slice(0, -m[1].length); }
+    if (m) { v = v / Math.pow(1000, m[1].length); num = num.slice(0, -m[1].length); }
     var parts = num.split('.'), intPat = parts[0], decPat = parts[1] || '';
     var decimals = decPat.replace(/[^0#?]/g, '').length, minDec = decPat.replace(/[^0]/g, '').length;
     var group = intPat.indexOf(',') >= 0, minInt = intPat.replace(/[^0]/g, '').length;
@@ -532,8 +532,8 @@
 
   /* Excel comparison: numbers < text < booleans; text ignores case; blank is 0 or "" */
   function compare(a, b) {
-    if (a == null || a === '') a = typeof b === 'string' ? '' : typeof b === 'boolean' ? false : 0;
-    if (b == null || b === '') b = typeof a === 'string' ? '' : typeof a === 'boolean' ? false : 0;
+    if (a == null) a = typeof b === 'string' ? '' : typeof b === 'boolean' ? false : 0;  // an empty cell is 0 or ""; an empty text is only ""
+    if (b == null) b = typeof a === 'string' ? '' : typeof a === 'boolean' ? false : 0;
     var rank = function (v) { return typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : 2; };
     var ra = rank(a), rb = rank(b);
     if (ra !== rb) return ra < rb ? -1 : 1;
@@ -588,13 +588,13 @@
   def('INT', function (a) { return Math.floor(num1(a[0])); });
   def('ABS', function (a) { return Math.abs(num1(a[0])); });
   def('SIGN', function (a) { return Math.sign(num1(a[0])); });
-  def('MOD', function (a) { var n = num1(a[0]), d = num1(a[1]); if (d === 0) return ERR.div0; return n - d * Math.floor(n / d); });
+  def('MOD', function (a) { var n = num1(a[0]), d = num1(a[1]); if (d === 0) return ERR.div0; var m = n % d; return m && (m < 0) !== (d < 0) ? m + d : m; });
   def('POWER', function (a) { return Math.pow(num1(a[0]), num1(a[1])); });
   def('SQRT', function (a) { var n = num1(a[0]); return n < 0 ? ERR.num : Math.sqrt(n); });
   def('EXP', function (a) { return Math.exp(num1(a[0])); });
   def('LN', function (a) { var n = num1(a[0]); return n <= 0 ? ERR.num : Math.log(n); });
-  def('LOG', function (a) { var n = num1(a[0]), b = num1(argN(a, 1, 10)); return n <= 0 ? ERR.num : Math.log(n) / Math.log(b); });
-  def('LOG10', function (a) { var n = num1(a[0]); return n <= 0 ? ERR.num : Math.log(n) / Math.LN10; });
+  def('LOG', function (a) { var n = num1(a[0]), b = num1(argN(a, 1, 10)); return n <= 0 ? ERR.num : b === 10 ? Math.log10(n) : b === 2 ? Math.log2(n) : Math.log(n) / Math.log(b); });
+  def('LOG10', function (a) { var n = num1(a[0]); return n <= 0 ? ERR.num : Math.log10(n); });
   def('PI', function () { return Math.PI; });
   def('RAND', function () { return Math.random(); });
   def('RANDBETWEEN', function (a) { var lo = Math.ceil(num1(a[0])), hi = Math.floor(num1(a[1])); return lo + Math.floor(Math.random() * (hi - lo + 1)); });
@@ -602,7 +602,7 @@
     var ms = a.map(matrixOf), rows = ms[0].length, cols = ms[0][0].length, s = 0;
     for (var i = 0; i < rows; i++) for (var j = 0; j < cols; j++) {
       var p = 1;
-      for (var k = 0; k < ms.length; k++) { var v = (ms[k][i] || [])[j]; if (isErr(v)) return v; p *= typeof v === 'number' ? v : typeof v === 'boolean' ? (v ? 1 : 0) : 0; }
+      for (var k = 0; k < ms.length; k++) { var v = (ms[k][i] || [])[j]; if (isErr(v)) return v; p *= typeof v === 'number' ? v : 0; }  // TRUE and text count as 0 here, as in Excel
       s += p;
     }
     return s;
@@ -702,7 +702,8 @@
     var i = s.toLowerCase().indexOf(f.toLowerCase(), st - 1); return i < 0 ? ERR.value : i + 1;
   });
   def('EXACT', function (a) { return str1(a[0]) === str1(a[1]); });
-  def('VALUE NUMBERVALUE', function (a) { var v = scalarOf(a[0]); if (typeof v === 'number') return v; var n = toNum(v); return n; });
+  def('VALUE', function (a) { var v = scalarOf(a[0]); if (typeof v === 'number') return v; var n = toNum(v); return n; });
+  def('NUMBERVALUE', function (a) { var t = str1(a[0]).replace(/\s/g, ''), d = str1(argN(a, 1, '.'))[0], g = str1(argN(a, 2, ','))[0], per = /%*$/.exec(t)[0].length; t = t.slice(0, t.length - per).split(g).join('').replace(d, '.'); if (t === '') return 0; return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t) ? +t / Math.pow(100, per) : ERR.value; });
   def('TEXT', function (a) { var v = scalarOf(a[0]); if (isErr(v)) return v; var f = str1(a[1]); if (typeof v === 'string') { var n = toNum(v); if (typeof n === 'number') v = n; } return formatValue(v, f); });
   def('FIXED', function (a) { var d = num1(argN(a, 1, 2)); return formatValue(num1(a[0]), d > 0 ? '#,##0.' + new Array(d + 1).join('0') : '#,##0'); });
   def('DOLLAR', function (a) { var d = num1(argN(a, 1, 2)); return formatValue(num1(a[0]), '$#,##0' + (d > 0 ? '.' + new Array(d + 1).join('0') : '')); });
@@ -762,7 +763,34 @@
     return d;
   });
   def('DATEVALUE', function (a) { var v = toNum(str1(a[0])); return typeof v === 'number' ? Math.floor(v) : ERR.value; });
-  def('YEARFRAC', function (a) { return Math.abs(num1(a[1]) - num1(a[0])) / 365.25; });
+  function days360(s, e, eu) {
+    var a = serialToParts(s), b = serialToParts(e), d1 = a.d, d2 = b.d, lastFeb = function (p) { return p.m === 2 && p.d === serialToParts(dateToSerial(p.y, 3, 0)).d; };
+    if (eu) { d1 = Math.min(d1, 30); d2 = Math.min(d2, 30); }
+    else { if (lastFeb(a)) { if (lastFeb(b)) d2 = 30; d1 = 30; } if (d2 === 31 && d1 >= 30) d2 = 30; if (d1 === 31) d1 = 30; }
+    return (b.y - a.y) * 360 + (b.m - a.m) * 30 + d2 - d1;
+  }
+  def('DAYS360', function (a) {
+    var s = Math.floor(num1(a[0])), e = Math.floor(num1(a[1])), eu = a.length > 2 && bool1(a[2]), x = serialToParts(s), y = serialToParts(e), d1 = x.d, d2 = y.d;
+    if (eu) return days360(s, e, true);
+    if (d1 === serialToParts(dateToSerial(x.y, x.m + 1, 0)).d) d1 = 30;
+    if (d2 === serialToParts(dateToSerial(y.y, y.m + 1, 0)).d && d2 !== 30 && y.m !== 2) { if (d1 < 30) return (y.y - x.y) * 360 + (y.m + 1 - x.m) * 30 + 1 - d1; d2 = 30; }
+    return (y.y - x.y) * 360 + (y.m - x.m) * 30 + d2 - d1;
+  });
+  def('YEARFRAC', function (a) {
+    var s = Math.floor(num1(a[0])), e = Math.floor(num1(a[1])), b = num1(argN(a, 2, 0)); if (s > e) { var t = s; s = e; e = t; }
+    if (b === 0 || b === 4) return days360(s, e, b === 4) / 360;
+    if (b === 2) return (e - s) / 360;
+    if (b === 3) return (e - s) / 365;
+    if (b !== 1) return ERR.num;
+    var x = serialToParts(s), y = serialToParts(e), leap = function (n) { return (n % 4 === 0 && n % 100 !== 0) || n % 400 === 0; }, len;
+    if (y.y === x.y || (y.y === x.y + 1 && (x.m > y.m || (x.m === y.m && x.d >= y.d)))) {
+      if (x.y === y.y) len = leap(x.y) ? 366 : 365;
+      else len = (leap(x.y) && s <= dateToSerial(x.y, 2, 29)) || (leap(y.y) && e >= dateToSerial(y.y, 2, 29)) ? 366 : 365;
+    } else len = (dateToSerial(y.y + 1, 1, 1) - dateToSerial(x.y, 1, 1)) / (y.y - x.y + 1);
+    return (e - s) / len;
+  });
+  def('ISOWEEKNUM', function (a) { var n = Math.floor(num1(a[0])), w = (serialToParts(n).dow + 6) % 7, th = n - w + 3, y = serialToParts(th).y; return Math.floor((th - dateToSerial(y, 1, 1)) / 7) + 1; });
+  def('TIMEVALUE', function (a) { var v = SE.parseInput(str1(a[0]), 'h:mm'); return typeof v === 'number' ? v % 1 : ERR.value; });
 
   // lookup
   function lookupIndex(v, list, mode) {
@@ -800,6 +828,7 @@
   });
   def('MATCH', function (a) {
     var v = scalarOf(a[0]); if (isErr(v)) return v;
+    if (isErr(a[1])) return a[1];
     var m = matrixOf(a[1]), list = m.length === 1 ? m[0] : m.map(function (r) { return r[0]; });
     var t = a.length > 2 ? num1(a[2]) : 1;
     var i = lookupIndex(v, list, t === 0 ? 0 : t > 0 ? 1 : -1);
@@ -881,23 +910,181 @@
   def('SORT', function (a) { var m = matrixOf(a[0]).slice(), ci = Math.floor(num1(argN(a, 1, 1))) - 1, ord = num1(argN(a, 2, 1)); m.sort(function (x, y) { return compare(x[ci], y[ci]) * ord; }); return m; });
 
   // finance
-  def('PMT', function (a) {
-    var r = num1(a[0]), n = num1(a[1]), pv = num1(a[2]), fv = num1(argN(a, 3, 0)), t = num1(argN(a, 4, 0));
-    if (r === 0) return -(pv + fv) / n;
-    var p = Math.pow(1 + r, n);
-    return -(r * (pv * p + fv)) / ((1 + r * t) * (p - 1));
-  });
-  def('FV', function (a) { var r = num1(a[0]), n = num1(a[1]), pmt = num1(a[2]), pv = num1(argN(a, 3, 0)), t = num1(argN(a, 4, 0)); if (r === 0) return -(pv + pmt * n); var p = Math.pow(1 + r, n); return -(pv * p + pmt * (1 + r * t) * (p - 1) / r); });
-  def('PV', function (a) { var r = num1(a[0]), n = num1(a[1]), pmt = num1(a[2]), fv = num1(argN(a, 3, 0)), t = num1(argN(a, 4, 0)); if (r === 0) return -(fv + pmt * n); var p = Math.pow(1 + r, n); return -(fv + pmt * (1 + r * t) * (p - 1) / r) / p; });
-  def('NPV', function (a) { var r = num1(a[0]), vals = nums(a.slice(1)), s = 0; vals.forEach(function (v, i) { s += v / Math.pow(1 + r, i + 1); }); return s; });
-  def('IPMT', function (a) { var r = num1(a[0]), per = num1(a[1]), n = num1(a[2]), pv = num1(a[3]); var pmt = FN.PMT([r, n, pv]); var bal = pv * Math.pow(1 + r, per - 1) + pmt * (Math.pow(1 + r, per - 1) - 1) / r; return -bal * r; });
-  def('PPMT', function (a) { return FN.PMT([a[0], a[2], a[3]]) - FN.IPMT(a); });
+  /* (1 + r)^n - 1 without losing digits, the way the last places of a payment come out as in Excel */
+  function grow(r, n) { return Math.expm1(n * Math.log1p(r)); }
+  function pmtOf(r, n, pv, fv, t) { if (r === 0) return -(pv + fv) / n; var q = grow(r, n); return -r * (pv * (q + 1) + fv) / ((1 + r * t) * q); }
+  function fvOf(r, n, pmt, pv, t) { if (r === 0) return -(pv + pmt * n); var q = grow(r, n); return -(pv * (q + 1) + pmt * (1 + r * t) * q / r); }
+  function pvOf(r, n, pmt, fv, t) { if (r === 0) return -(fv + pmt * n); var q = grow(r, n); return -(fv + pmt * (1 + r * t) * q / r) / (q + 1); }
+  def('PMT', function (a) { return pmtOf(num1(a[0]), num1(a[1]), num1(a[2]), num1(argN(a, 3, 0)), num1(argN(a, 4, 0))); });
+  def('FV', function (a) { return fvOf(num1(a[0]), num1(a[1]), num1(a[2]), num1(argN(a, 3, 0)), num1(argN(a, 4, 0))); });
+  def('PV', function (a) { return pvOf(num1(a[0]), num1(a[1]), num1(a[2]), num1(argN(a, 3, 0)), num1(argN(a, 4, 0))); });
+  function ipmtOf(r, k, n, pv, fv, t) { if (t && k === 1) return 0; var p = pmtOf(r, n, pv, fv, t), i = fvOf(r, k - 1, p, pv, t) * r; return t ? i / (1 + r) : i; }
+  def('IPMT', function (a) { var k = num1(a[1]), n = num1(a[2]); return k < 1 || k > n ? ERR.num : ipmtOf(num1(a[0]), k, n, num1(a[3]), num1(argN(a, 4, 0)), num1(argN(a, 5, 0))); });
+  def('PPMT', function (a) { var r = num1(a[0]), k = num1(a[1]), n = num1(a[2]), pv = num1(a[3]), fv = num1(argN(a, 4, 0)), t = num1(argN(a, 5, 0)); return k < 1 || k > n ? ERR.num : pmtOf(r, n, pv, fv, t) - ipmtOf(r, k, n, pv, fv, t); });
+  function cum(a, prin) { var r = num1(a[0]), n = num1(a[1]), pv = num1(a[2]), s = num1(a[3]), e = num1(a[4]), t = num1(a[5]), x = 0; if (r <= 0 || n <= 0 || pv <= 0 || s < 1 || e < s || e > n) return ERR.num; for (var k = s; k <= e; k++) { var i = ipmtOf(r, k, n, pv, 0, t); x += prin ? pmtOf(r, n, pv, 0, t) - i : i; } return x; }
+  def('CUMIPMT', function (a) { return cum(a, false); });
+  def('CUMPRINC', function (a) { return cum(a, true); });
+  def('NPER', function (a) { var r = num1(a[0]), p = num1(a[1]), pv = num1(a[2]), fv = num1(argN(a, 3, 0)), t = num1(argN(a, 4, 0)); if (r === 0) return p === 0 ? ERR.num : -(pv + fv) / p; var z = p * (1 + r * t) / r, q = (z - fv) / (z + pv); return q > 0 ? Math.log(q) / Math.log1p(r) : ERR.num; });
+  /* Where f crosses 0, near a first guess: Newton, then halving when that runs away. */
+  function solve(f, guess) {
+    var x = guess;
+    for (var i = 0; i < 60; i++) { var y = f(x), h = 1e-7 * Math.max(1, Math.abs(x)), d = (f(x + h) - f(x - h)) / (2 * h), n = x - y / d; if (!isFinite(n) || n <= -1) break; if (Math.abs(n - x) < 1e-14 * Math.max(1, Math.abs(x))) return n; x = n; }
+    if (isFinite(x) && x > -1 && Math.abs(f(x)) < 1e-7) return x;
+    var prev = -0.9999, fp = f(prev);
+    for (var g = -0.99; g < 10; g += g < 1 ? 0.01 : 0.1) { var fg = f(g); if (isFinite(fp) && isFinite(fg) && fp * fg <= 0) { var lo = prev, hi = g; for (var k = 0; k < 200; k++) { var mid = (lo + hi) / 2; if (f(lo) * f(mid) <= 0) hi = mid; else lo = mid; } return (lo + hi) / 2; } prev = g; fp = fg; }
+    return ERR.num;
+  }
+  def('RATE', function (a) { var n = num1(a[0]), p = num1(a[1]), pv = num1(a[2]), fv = num1(argN(a, 3, 0)), t = num1(argN(a, 4, 0)), v = solve(function (r) { return Math.abs(r) < 1e-12 ? pv + p * n + fv : -fvOf(r, n, p, pv, t) + fv; }, num1(argN(a, 5, 0.1))); return v; });
+  def('IRR', function (a) { var v = nums([a[0]]); if (!v.some(function (x) { return x > 0; }) || !v.some(function (x) { return x < 0; })) return ERR.num; return solve(function (r) { return v.reduce(function (s, x, i) { return s + x / Math.pow(1 + r, i); }, 0); }, num1(argN(a, 1, 0.1))); });
+  function dated(a, i) { var v = nums([a[i]]), d = nums([a[i + 1]]); return v.length === d.length && v.length ? { v: v, d: d } : null; }
+  def('XNPV', function (a) { var r = num1(a[0]), x = dated(a, 1); return x ? x.v.reduce(function (s, v, i) { return s + v / Math.pow(1 + r, (x.d[i] - x.d[0]) / 365); }, 0) : ERR.num; });
+  def('XIRR', function (a) { var x = dated(a, 0); if (!x || !x.v.some(function (v) { return v > 0; }) || !x.v.some(function (v) { return v < 0; })) return ERR.num; return solve(function (r) { return x.v.reduce(function (s, v, i) { return s + v / Math.pow(1 + r, (x.d[i] - x.d[0]) / 365); }, 0); }, num1(argN(a, 2, 0.1))); });
+  def('SLN', function (a) { var n = num1(a[2]); return n === 0 ? ERR.div0 : (num1(a[0]) - num1(a[1])) / n; });
+  def('EFFECT', function (a) { var r = num1(a[0]), n = Math.floor(num1(a[1])); return r <= 0 || n < 1 ? ERR.num : Math.pow(1 + r / n, n) - 1; });
+  def('NOMINAL', function (a) { var r = num1(a[0]), n = Math.floor(num1(a[1])); return r <= 0 || n < 1 ? ERR.num : (Math.pow(r + 1, 1 / n) - 1) * n; });
 
+  // statistics
+  function avg(n) { return n.reduce(function (s, x) { return s + x; }, 0) / n.length; }
+  function sq(n) { var m = avg(n); return n.reduce(function (s, x) { return s + (x - m) * (x - m); }, 0); }
+  function sorted(v) { return nums([v]).sort(function (x, y) { return x - y; }); }
+  function pct(n, p) { if (!n.length || p < 0 || p > 1) return ERR.num; var k = (n.length - 1) * p, i = Math.floor(k); return i + 1 < n.length ? n[i] + (k - i) * (n[i + 1] - n[i]) : n[i]; }
+  function pctx(n, p) { var k = p * (n.length + 1), i = Math.floor(k); if (p <= 0 || p >= 1 || i < 1 || k > n.length) return ERR.num; return i < n.length ? n[i - 1] + (k - i) * (n[i] - n[i - 1]) : n[i - 1]; }
+  def('PERCENTILE PERCENTILE.INC', function (a) { return pct(sorted(a[0]), num1(a[1])); });
+  def('PERCENTILE.EXC', function (a) { return pctx(sorted(a[0]), num1(a[1])); });
+  def('QUARTILE QUARTILE.INC', function (a) { return pct(sorted(a[0]), Math.floor(num1(a[1])) / 4); });
+  def('QUARTILE.EXC', function (a) { return pctx(sorted(a[0]), Math.floor(num1(a[1])) / 4); });
+  def('PERCENTRANK PERCENTRANK.INC', function (a) {
+    var n = sorted(a[0]), v = num1(a[1]), d = Math.pow(10, Math.floor(num1(argN(a, 2, 3)))), i = 0;
+    if (!n.length || v < n[0] || v > n[n.length - 1]) return ERR.na; if (n.length === 1) return 1;
+    while (n[i] < v) i++;
+    var q = n[i] === v ? i : i - 1 + (v - n[i - 1]) / (n[i] - n[i - 1]);
+    return Math.floor(+(q / (n.length - 1) * d).toFixed(9)) / d;
+  });
+  def('MODE MODE.SNGL', function (a) { var n = nums(a), c = {}, best = null; n.forEach(function (x) { c[x] = (c[x] || 0) + 1; }); n.forEach(function (x) { if (c[x] > 1 && (best === null || c[x] > c[best])) best = x; }); return best === null ? ERR.na : best; });
+  def('VAR VAR.S', function (a) { var n = nums(a); return n.length < 2 ? ERR.div0 : sq(n) / (n.length - 1); });
+  def('VARP VAR.P', function (a) { var n = nums(a); return n.length ? sq(n) / n.length : ERR.div0; });
+  def('DEVSQ', function (a) { return sq(nums(a)); });
+  def('AVEDEV', function (a) { var n = nums(a), m = avg(n); return n.length ? avg(n.map(function (x) { return Math.abs(x - m); })) : ERR.num; });
+  def('GEOMEAN', function (a) { var n = nums(a); if (!n.length || n.some(function (x) { return x <= 0; })) return ERR.num; return Math.exp(avg(n.map(Math.log))); });
+  def('HARMEAN', function (a) { var n = nums(a); if (!n.length || n.some(function (x) { return x <= 0; })) return ERR.num; return n.length / n.reduce(function (s, x) { return s + 1 / x; }, 0); });
+  def('TRIMMEAN', function (a) { var n = sorted(a[0]), k = Math.floor(n.length * num1(a[1]) / 2); n = n.slice(k, n.length - k); return n.length ? avg(n) : ERR.num; });
+  def('RANK.AVG', function (a) { var v = num1(a[0]), n = nums([a[1]]), asc = argN(a, 2, 0) && num1(a[2]), r = 1, same = 0; n.forEach(function (x) { if (x === v) same++; else if (asc ? x < v : x > v) r++; }); return same ? r + (same - 1) / 2 : ERR.na; });
+  /* Two lists, position by position; pairs with a gap or text are left out. */
+  function pairs(x, y) { var p = flat([x]), q = flat([y]), X = [], Y = []; if (p.length !== q.length) throw ERR.na; p.forEach(function (v, i) { if (isErr(v)) throw v; if (isErr(q[i])) throw q[i]; if (typeof v === 'number' && typeof q[i] === 'number') { X.push(v); Y.push(q[i]); } }); if (!X.length) throw ERR.div0; var mx = avg(X), my = avg(Y), o = { X: X, Y: Y, mx: mx, my: my, xy: 0, xx: 0, yy: 0 }; X.forEach(function (v, i) { o.xy += (v - mx) * (Y[i] - my); o.xx += (v - mx) * (v - mx); o.yy += (Y[i] - my) * (Y[i] - my); }); return o; }
+  def('CORREL PEARSON', function (a) { var p = pairs(a[0], a[1]); return p.xx && p.yy ? p.xy / Math.sqrt(p.xx * p.yy) : ERR.div0; });
+  def('RSQ', function (a) { var p = pairs(a[0], a[1]); return p.xx && p.yy ? p.xy * p.xy / (p.xx * p.yy) : ERR.div0; });
+  def('SLOPE', function (a) { var p = pairs(a[1], a[0]); return p.xx ? p.xy / p.xx : ERR.div0; });
+  def('INTERCEPT', function (a) { var p = pairs(a[1], a[0]); return p.xx ? p.my - p.xy / p.xx * p.mx : ERR.div0; });
+  def('FORECAST FORECAST.LINEAR', function (a) { var x = num1(a[0]), p = pairs(a[2], a[1]); return p.xx ? p.my + p.xy / p.xx * (x - p.mx) : ERR.div0; });
+  def('COVARIANCE.P COVAR', function (a) { var p = pairs(a[0], a[1]); return p.xy / p.X.length; });
+  def('COVARIANCE.S', function (a) { var p = pairs(a[0], a[1]); return p.X.length < 2 ? ERR.div0 : p.xy / (p.X.length - 1); });
+  /* The normal curve: erfc by its continued fraction and series (about 15 digits). */
+  function phi(z) {
+    if (z === 0) return 0.5; var x = Math.abs(z), t;
+    if (x < 3) { var sum = x, term = x; for (var i = 1; i < 200; i++) { term *= x * x / (2 * i + 1); sum += term; if (term < sum * 1e-17) break; } t = 0.5 - sum * Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI); }
+    else { var c = 0; for (var k = 160; k > 0; k--) c = k / (x + c); t = Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI) / (x + c); }
+    return z > 0 ? 1 - t : t;
+  }
+  function phiInv(p) { if (p <= 0 || p >= 1) return ERR.num; var lo = -40, hi = 40; for (var i = 0; i < 120; i++) { var m = (lo + hi) / 2; if (phi(m) < p) lo = m; else hi = m; } return (lo + hi) / 2; }
+  function bell(z) { return Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI); }
+  def('NORM.S.DIST', function (a) { var z = num1(a[0]); return bool1(a[1]) ? phi(z) : bell(z); });
+  def('NORMSDIST', function (a) { return phi(num1(a[0])); });
+  def('NORM.DIST NORMDIST', function (a) { var s = num1(a[2]), z = (num1(a[0]) - num1(a[1])) / s; return s <= 0 ? ERR.num : bool1(a[3]) ? phi(z) : bell(z) / s; });
+  def('NORM.S.INV NORMSINV', function (a) { return phiInv(num1(a[0])); });
+  def('NORM.INV NORMINV', function (a) { var s = num1(a[2]), z = phiInv(num1(a[0])); return s <= 0 || isErr(z) ? ERR.num : num1(a[1]) + s * z; });
+
+  // more arithmetic
+  function whole(v) { return Math.trunc(num1(v)); }
+  function gcd(x, y) { while (y) { var t = x % y; x = y; y = t; } return x; }
+  def('FACT', function (a) { var n = whole(a[0]); if (n < 0 || n > 170) return ERR.num; var f = 1; for (var i = 2; i <= n; i++) f *= i; return f; });
+  function choose(n, k) { if (k < 0 || n < 0 || k > n) return ERR.num; k = Math.min(k, n - k); var c = 1; for (var i = 1; i <= k; i++) c = c * (n - k + i) / i; return Math.round(c) < 9e15 ? Math.round(c) : c; }
+  def('COMBIN', function (a) { return choose(whole(a[0]), whole(a[1])); });
+  def('PERMUT', function (a) { var n = whole(a[0]), k = whole(a[1]); if (n < 0 || k < 0 || k > n) return ERR.num; var p = 1; for (var i = 0; i < k; i++) p *= n - i; return p; });
+  def('GCD', function (a) { var n = nums(a).map(Math.trunc); return n.some(function (x) { return x < 0; }) ? ERR.num : n.reduce(gcd, 0); });
+  def('LCM', function (a) { var n = nums(a).map(Math.trunc); return n.some(function (x) { return x < 0; }) ? ERR.num : n.reduce(function (x, y) { return x && y ? x / gcd(x, y) * y : 0; }, 1); });
+  def('QUOTIENT', function (a) { var d = num1(a[1]); return d === 0 ? ERR.div0 : Math.trunc(num1(a[0]) / d); });
+  def('SUMSQ', function (a) { return nums(a).reduce(function (s, x) { return s + x * x; }, 0); });
+  'SIN COS TAN ATAN SINH COSH TANH ASINH'.split(' ').forEach(function (n) { var f = Math[n.toLowerCase()]; def(n, function (a) { return f(num1(a[0])); }); });
+  'ASIN ACOS ACOSH ATANH'.split(' ').forEach(function (n) { var f = Math[n.toLowerCase()]; def(n, function (a) { var v = f(num1(a[0])); return isFinite(v) ? v : ERR.num; }); });
+  def('ATAN2', function (a) { var x = num1(a[0]), y = num1(a[1]); return x === 0 && y === 0 ? ERR.div0 : Math.atan2(y, x); });
+  def('RADIANS', function (a) { return num1(a[0]) * Math.PI / 180; });
+  def('DEGREES', function (a) { return num1(a[0]) * 180 / Math.PI; });
+  def('EVEN', function (a) { var n = num1(a[0]), k = Math.ceil(Math.abs(n) / 2) * 2; return n < 0 ? -k : k; });
+  def('ODD', function (a) { var n = num1(a[0]), k = Math.max(1, Math.ceil((Math.abs(n) - 1) / 2) * 2 + 1); return n < 0 ? -k : k; });
+  def('ROMAN', function (a) { var n = whole(a[0]), o = ''; if (n < 0 || n > 3999 || (a.length > 1 && num1(a[1]) !== 0)) return ERR.value; [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']].forEach(function (x) { while (n >= x[0]) { o += x[1]; n -= x[0]; } }); return o; });
+  def('BASE', function (a) { var n = whole(a[0]), b = whole(a[1]), s; if (n < 0 || b < 2 || b > 36) return ERR.num; s = n.toString(b).toUpperCase(); var k = whole(argN(a, 2, 0)); while (s.length < k) s = '0' + s; return s; });
+  def('DECIMAL', function (a) { var n = parseInt(str1(a[0]), whole(a[1])); return isNaN(n) ? ERR.num : n; });
+  var BASES = { BIN: 2, OCT: 8, HEX: 16 };
+  Object.keys(BASES).forEach(function (n) {
+    var b = BASES[n], full = Math.pow(b, 10);
+    def('DEC2' + n, function (a) { var v = whole(a[0]), k = whole(argN(a, 1, 0)); if (v < -full / 2 || v >= full / 2) return ERR.num; var s = (v < 0 ? v + full : v).toString(b).toUpperCase(); if (k && v >= 0) { if (s.length > k) return ERR.num; while (s.length < k) s = '0' + s; } return s; });
+    def(n + '2DEC', function (a) { var s = str1(a[0]).trim(), v = s ? parseInt(s, b) : 0; if (s && (isNaN(v) || v.toString(b).toUpperCase() !== (s.toUpperCase().replace(/^0+(?=.)/, '')) || s.length > 10)) return ERR.num; return v >= full / 2 ? v - full : v; });
+  });
+  def('ERROR.TYPE', function (a) { var v = scalarOf(a[0]); var k = isErr(v) ? ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A'].indexOf(v.code) : -1; return k < 0 ? ERR.na : k + 1; });
+  def('TYPE', function (a) { if (many(a[0])) return 64; var v = scalarOf(a[0]); return isErr(v) ? 16 : typeof v === 'string' ? 2 : typeof v === 'boolean' ? 4 : 1; });
+  def('UNICODE', function (a) { var s = str1(a[0]); return s ? s.codePointAt(0) : ERR.value; });
+  def('UNICHAR', function (a) { var n = whole(a[0]); return n > 0 && n < 1114112 ? String.fromCodePoint(n) : ERR.value; });
+  /* CONVERT: the units offices use. Another unit gives #N/A, like in Excel. */
+  var UNITS = {}, units = function (kind, o) { Object.keys(o).forEach(function (k) { k.split(' ').forEach(function (u) { UNITS[u] = [kind, o[k]]; }); }); };
+  units('m', { m: 1, km: 1000, cm: .01, mm: .001, mi: 1609.344, 'in': .0254, ft: .3048, yd: .9144, Nmi: 1852 });
+  units('g', { g: 1, kg: 1000, mg: .001, lbm: 453.59237, ozm: 28.349523125, stone: 6350.29318, ton: 907184.74 });
+  units('l', { 'l L lt': 1, 'ml': .001, 'cl': .01, 'dl': .1, tsp: .00492892159375, tbs: .01478676478125, oz: .0295735295625, cup: .2365882365, 'pt us_pt': .473176473, qt: .946352946, gal: 3.785411784, uk_pt: .56826125, uk_gal: 4.54609, 'm3 m^3': 1000, 'ft3 ft^3': 28.316846592 });
+  units('s', { 'sec s': 1, 'mn min': 60, hr: 3600, 'day d': 86400, yr: 31557600 });
+  units('a', { 'm2 m^2': 1, 'km2 km^2': 1e6, 'ft2 ft^2': .09290304, 'yd2 yd^2': .83612736, 'in2 in^2': .00064516, uk_acre: 4046.8564224, us_acre: 4046.87260987425, ha: 10000 });
+  units('v', { 'm/s m/sec': 1, 'km/h kmh': 1 / 3.6, mph: .44704, kn: 1852 / 3600 });
+  units('j', { 'J': 1, kJ: 1000, cal: 4.1868, kcal: 4186.8, 'Wh wh': 3600, kWh: 3.6e6, 'BTU btu': 1055.05585262 });
+  units('p', { 'Pa p': 1, kPa: 1000, 'atm at': 101325, mmHg: 133.322, psi: 6894.75729316836 });
+  units('w', { 'W w': 1, kW: 1000, 'HP h': 745.69987158227 });
+  units('b', { bit: 1, byte: 8, kbyte: 8000, Mbyte: 8e6, kibyte: 8192, Mibyte: 8388608 });
+  def('CONVERT', function (a) {
+    var v = num1(a[0]), f = str1(a[1]), t = str1(a[2]), T = { C: 1, cel: 1, F: 2, fah: 2, K: 3, kel: 3 };
+    if (T[f] && T[t]) { var c = T[f] === 1 ? v : T[f] === 2 ? (v - 32) / 1.8 : v - 273.15; return T[t] === 1 ? c : T[t] === 2 ? c * 1.8 + 32 : c + 273.15; }
+    var x = UNITS[f], y = UNITS[t]; return !x || !y || x[0] !== y[0] ? ERR.na : v * x[1] / y[1];
+  });
+  def('NPV', function (a) { var r = num1(a[0]), vals = nums(a.slice(1)), s = 0; vals.forEach(function (v, i) { s += v / Math.pow(1 + r, i + 1); }); return s; });
   SE.FUNCTIONS = Object.keys(FN).sort();
 
   /* ------------------------------------------------------------------------------------------ evaluation */
+  /* Lists inside a formula. Excel calculates row by row in the arguments of these functions, and everywhere in an array
+     formula (Ctrl+Shift+Enter, or a newer Excel; the file says which: cell.arr). Anywhere else a range where one value is
+     expected means the value on the same row or column. ctx.array says which of the two applies. */
+  var ARRAY_FNS = {}, EACH = {};
+  'SUMPRODUCT LOOKUP FILTER SORT UNIQUE AGGREGATE'.split(' ').forEach(function (n) { ARRAY_FNS[n] = 1; });
+  ('ROUND ROUNDUP ROUNDDOWN TRUNC MROUND CEILING CEILING.MATH FLOOR FLOOR.MATH INT ABS SIGN MOD POWER SQRT EXP LN LOG LOG10 NOT ISBLANK ISNUMBER ISTEXT ISNONTEXT ISLOGICAL ISERROR ISERR ISNA ISEVEN ISODD ' +
+    'LEN LEFT RIGHT MID UPPER LOWER PROPER TRIM CLEAN CONCATENATE REPT SUBSTITUTE REPLACE FIND SEARCH EXACT VALUE NUMBERVALUE TEXT FIXED DOLLAR CHAR CODE TEXTBEFORE TEXTAFTER DATE TIME YEAR MONTH DAY HOUR MINUTE SECOND WEEKDAY WEEKNUM DATEVALUE DAYS')
+    .split(' ').forEach(function (n) { EACH[n] = function () { return true; }; });
+  EACH.COUNTIF = EACH.SUMIF = EACH.AVERAGEIF = function (i) { return i === 1; };
+  EACH.LARGE = EACH.SMALL = EACH.PERCENTILE = EACH.QUARTILE = EACH['PERCENTILE.INC'] = EACH['QUARTILE.INC'] = EACH.INDEX = function (i) { return i === 1; };
+  EACH['RANK'] = EACH['RANK.EQ'] = function (i) { return i === 0; };
+  EACH.COUNTIFS = function (i) { return i % 2 === 1; };
+  EACH.SUMIFS = EACH.AVERAGEIFS = EACH.MAXIFS = EACH.MINIFS = function (i) { return i > 0 && i % 2 === 0; };
+  EACH.VLOOKUP = EACH.HLOOKUP = EACH.MATCH = EACH.XMATCH = EACH.XLOOKUP = function (i) { return i === 0; };
+  function many(v) { return Array.isArray(v) || (isRng(v) && (v.rows() !== 1 || v.cols() !== 1)); }
+  /* f once per row and column of the lists among its arguments ({1,2,3} always is one); null when there are none */
+  function eachOf(name, f, args, ctx) {
+    var on = EACH[name], list = function (x, i) { return on(i) && (Array.isArray(x) || (ctx.array && many(x))); };
+    if (!on || !args.some(list)) return null;
+    var ms = args.map(function (x, i) { return list(x, i) ? matrixOf(x) : null; }), rows = 1, cols = 1, out = [];
+    ms.forEach(function (m) { if (m) { rows = Math.max(rows, m.length); cols = Math.max(cols, (m[0] || []).length); } });
+    for (var i = 0; i < rows; i++) { var row = []; for (var j = 0; j < cols; j++) row.push(one(i, j)); out.push(row); }
+    return out;
+    function one(i, j) {
+      try { var v = f(args.map(function (x, k) { return ms[k] ? pick(ms[k], i, j) : x; }), ctx); return isRng(v) || Array.isArray(v) ? scalarOf(v) : v; }
+      catch (e) { if (isErr(e)) return e; throw e; }
+    }
+  }
+  function pick(m, i, j) { var row = m.length === 1 ? m[0] : m[i]; if (!row) return null; var v = row.length === 1 ? row[0] : row[j]; return v === undefined ? null : v; }
+  function lift1(v, fn) { return Array.isArray(v) ? v.map(function (row) { return Array.isArray(row) ? row.map(fn) : fn(row); }) : fn(v); }
+  /* Adding and subtracting as Excel does at the end of a formula: what is left of two nearly equal numbers is 0. */
+  function snap(r, x, y) {
+    if (typeof r !== 'number' || r === 0) return r;
+    var m = Math.max(Math.abs(toNum(scalarOf(x))), Math.abs(toNum(scalarOf(y))));
+    return m > 0 && Math.abs(r) < Math.pow(2, Math.floor(Math.log2(m)) - 49) ? 0 : r;
+  }
+
   function evaluate(ast, ctx) {
     var wb = ctx.wb;
+    function listed(v) { return ctx.array && many(v) ? matrixOf(v) : scalarOf(v); }
     function rngOf(node) {
       var sheet = node.sheet ? wb.sheetName(node.sheet) : ctx.sheet;
       if (sheet == null) throw ERR.ref;
@@ -910,6 +1097,21 @@
       if (node.t === 'cols') return new Rng(wb, sheet, 1, node.c1, 1048576, node.c2);
       if (node.t === 'rows') return new Rng(wb, sheet, node.r1, 1, node.r2, 16384);
       return null;
+    }
+    /* IF, IFERROR and IFNA over a list: every value gets its own answer. undefined = no list here. */
+    function lazyList(node) {
+      var c = node.args[0] ? ev(node.args[0]) : null;
+      if (!many(c)) return undefined;
+      var m = matrixOf(c), yes = null, no = null, side = function (k) { var x = node.args[k]; if (!x || x.t === 'missing') return null; var v = ev(x); return many(v) ? { m: matrixOf(v) } : { v: scalarOf(v) }; };
+      var of = function (x, i, j, none) { return x == null ? none : x.m ? pick(x.m, i, j) : x.v; };
+      if (node.name === 'IF') { yes = side(1); no = side(2); }
+      else yes = side(1);
+      return m.map(function (row, i) { return row.map(function (v, j) {
+        if (node.name !== 'IF') return isErr(v) && (node.name === 'IFERROR' || v.code === '#N/A') ? of(yes, i, j, 0) : v;
+        if (isErr(v)) return v;
+        var b = toBool(v); if (isErr(b)) return b;
+        return b ? of(yes, i, j, 0) : of(no, i, j, node.args.length > 2 ? 0 : false);
+      }); });
     }
     function ev(node) {
       switch (node.t) {
@@ -936,9 +1138,12 @@
           if (!isRng(a) || !isRng(b)) throw ERR.value;
           return new Rng(wb, a.sheet, Math.min(a.r1, b.r1), Math.min(a.c1, b.c1), Math.max(a.r2, b.r2), Math.max(a.c2, b.c2));
         }
-        case 'neg': { var n = toNum(scalarOf(ev(node.a))); if (isErr(n)) return n; return -n; }
-        case 'pct': { var p = toNum(scalarOf(ev(node.a))); if (isErr(p)) return p; return p / 100; }
-        case 'bin': return binop(node.op, ev(node.a), ev(node.b));
+        case 'neg': return lift1(listed(ev(node.a)), function (x) { var n = toNum(x); return isErr(n) ? n : -n; });
+        case 'pct': return lift1(listed(ev(node.a)), function (x) { var p = toNum(x); return isErr(p) ? p : p / 100; });
+        case 'bin': {
+          var l = ev(node.a), rr = ev(node.b), res = binop(node.op, l, rr, ctx);
+          return node === ast && (node.op === '-' || node.op === '+') ? snap(res, l, rr) : res;
+        }
         case 'call': {
           var f = FN[node.name];
           if (!f) {
@@ -949,9 +1154,15 @@
             return ERR.name;
           }
           try {
+            var listy = ctx.array;
+            if (ctx.array && (node.name === 'IF' || node.name === 'IFERROR' || node.name === 'IFNA')) { var li = lazyList(node); if (li !== undefined) return li; }
             if (f.lazy) return f(node.args, ev, ctx);
-            var args = node.args.map(function (x) { var v = ev(x); return v; });
-            var out = f(args, ctx);
+            if (ARRAY_FNS[node.name]) ctx.array = true;
+            var args;
+            try { args = node.args.map(function (x) { return ev(x); }); } finally { ctx.array = listy; }
+            if (ctx.array && node.name === 'ROW' && args.length && isRng(args[0]) && args[0].rows() > 1) { var from = args[0].r1, rs = []; for (var q = 0; q < Math.min(args[0].rows(), 100000); q++) rs.push([from + q]); return rs; }
+            var out = eachOf(node.name, f, args, ctx);
+            if (out == null) out = f(args, ctx);
             return out === undefined ? 0 : out;
           } catch (e) { if (isErr(e)) return e; throw e; }
         }
@@ -962,15 +1173,16 @@
   }
 
   function arrMap(a, b, fn) {
-    if (!Array.isArray(a) && !Array.isArray(b)) return fn(a, b);
-    var ma = Array.isArray(a) ? a : null, mb = Array.isArray(b) ? b : null;
-    var rows = Math.max(ma ? ma.length : 1, mb ? mb.length : 1), cols = Math.max(ma ? ma[0].length : 1, mb ? mb[0].length : 1), out = [];
-    for (var i = 0; i < rows; i++) { var row = []; for (var j = 0; j < cols; j++) row.push(fn(ma ? (ma[i] || ma[0])[j] : a, mb ? (mb[i] || mb[0])[j] : b)); out.push(row); }
+    var ma = Array.isArray(a) ? matrixOf(a) : [[a]], mb = Array.isArray(b) ? matrixOf(b) : [[b]];
+    var rows = Math.max(ma.length, mb.length), cols = Math.max((ma[0] || []).length, (mb[0] || []).length), out = [];
+    for (var i = 0; i < rows; i++) { var row = []; for (var j = 0; j < cols; j++) row.push(fn(pick(ma, i, j), pick(mb, i, j))); out.push(row); }
     return out;
   }
-  function binop(op, a, b) {
-    var arrA = isRng(a) && CTX && CTX.array ? a.matrix() : null, arrB = isRng(b) && CTX && CTX.array ? b.matrix() : null;
-    if (Array.isArray(a) || Array.isArray(b) || arrA || arrB) return arrMap(arrA || (Array.isArray(a) ? a : scalarOf(a)), arrB || (Array.isArray(b) ? b : scalarOf(b)), function (x, y) { return binop1(op, x, y); });
+  function binop(op, a, b, ctx) {
+    var on = ctx && ctx.array;
+    if (on && many(a) && isRng(a)) a = a.matrix();
+    if (on && many(b) && isRng(b)) b = b.matrix();
+    if (Array.isArray(a) || Array.isArray(b)) return arrMap(Array.isArray(a) ? a : scalarOf(a), Array.isArray(b) ? b : scalarOf(b), function (x, y) { return binop1(op, x, y); });
     return binop1(op, scalarOf(a), scalarOf(b));
   }
   function binop1(op, a, b) {
@@ -1042,7 +1254,7 @@
         t.columns.forEach(function (col, j) {
           var a = addr(r, ar.c1 + j), cell = sc[a];
           delete sc[a];
-          if (col.calc) { row.c.push(cell && cell.s != null ? { s: cell.s } : null); return; }
+          if (col.calc) { row.c.push(cell && cell.v != null && !cell.f ? copyCell(cell) : cell && cell.s != null ? { s: cell.s } : null); return; }  // a value typed over the column's formula stays, as in Excel
           if (cell && (cell.v != null || cell.f)) any = true;
           row.c.push(cell ? copyCell(cell) : null);
         });
@@ -1157,8 +1369,8 @@
       var i = r - t._d1, row = this.state.tables[t.name].rows[i];
       if (!row) return null;
       var cell = row.c[j];
-      if (col.calc && !(cell && (cell.v != null || cell.f))) return { f: col.calc, s: cell && cell.s, calc: true, dr: i, table: t, col: j, row: row };
-      return cell ? { v: cell.v, f: cell.f, s: cell.s, t: cell.t, table: t, col: j, row: row } : { table: t, col: j, row: row };
+      if (col.calc && !(cell && (cell.v != null || cell.f))) return { f: col.calc, arr: col.arr, s: cell && cell.s, calc: true, dr: i, table: t, col: j, row: row };
+      return cell ? { v: cell.v, f: cell.f, arr: cell.arr, s: cell.s, t: cell.t, table: t, col: j, row: row } : { table: t, col: j, row: row };
     }
     var sc = this.state.sheets[sheet];
     return sc ? sc.cells[addr(r, c)] || null : null;
@@ -1168,10 +1380,12 @@
     return (TOTALS[col.totalsFn] || 'SUM') + '(' + t.name + '[' + col.name.replace(/([\[\]#'])/g, "'$1") + '])';
   }
   SE.TOTALS = TOTALS;
-  def('SUBTOTAL AGGREGATE', function (a) {
-    var code = num1(a[0]) % 100, rest = a.slice(1);
-    var map = { 1: 'AVERAGE', 2: 'COUNT', 3: 'COUNTA', 4: 'MAX', 5: 'MIN', 6: 'PRODUCT', 7: 'STDEV', 9: 'SUM' };
-    return FN[map[code] || 'SUM'](rest);
+  var TOTAL_FNS = { 1: 'AVERAGE', 2: 'COUNT', 3: 'COUNTA', 4: 'MAX', 5: 'MIN', 6: 'PRODUCT', 7: 'STDEV', 8: 'STDEVP', 9: 'SUM', 10: 'VAR', 11: 'VARP', 12: 'MEDIAN', 13: 'MODE', 14: 'LARGE', 15: 'SMALL', 16: 'PERCENTILE.INC', 17: 'QUARTILE.INC', 18: 'PERCENTILE.EXC', 19: 'QUARTILE.EXC' };
+  def('SUBTOTAL', function (a) { var c = num1(a[0]); c = c > 100 ? c - 100 : c; return c >= 1 && c <= 11 && TOTAL_FNS[c] ? FN[TOTAL_FNS[c]](a.slice(1)) : ERR.value; });
+  def('AGGREGATE', function (a) {
+    var c = num1(a[0]), o = num1(a[1]), rest = a.slice(2); if (!TOTAL_FNS[c] || o < 0 || o > 7) return ERR.value;
+    if (o === 2 || o === 3 || o === 6 || o === 7) rest = rest.map(function (x) { return isRng(x) || Array.isArray(x) ? matrixOf(x).map(function (row) { return row.map(function (v) { return isErr(v) ? null : v; }); }) : x; });
+    return FN[TOTAL_FNS[c]](rest);
   });
 
   WB.prototype.styleOf = function (cell) { return cell && cell.s != null ? this.styles[cell.s] || {} : {}; };
@@ -1196,7 +1410,7 @@
     if (key in this.cache) { if (this.cache[key] === LOCKED) this._hit = true; return this.cache[key]; }
     var cell = this.cellAt(sheet, r, c);
     if (!cell) return null;
-    if (!cell.f) return cell.t === 'e' && typeof cell.v === 'string' ? errOf(cell.v) : (cell.v === undefined ? null : cell.v);
+    if (!cell.f) return cell.t === 'e' && typeof cell.v === 'string' ? errOf(cell.v) : (cell.v === undefined || cell.v === '' ? null : cell.v);
     if (this.busy[key]) return 0;  // circular reference: Excel shows 0 too
     this.busy[key] = true;
     var ast = this.ast(cell.f), v, before = this._hit;
@@ -1204,10 +1418,10 @@
     if (!ast) v = ERR.name;
     else {
       var prev = CTX;
-      CTX = { wb: this, sheet: sheet, row: r, col: c, dr: cell.calc ? cell.dr : 0, dc: 0 };
+      CTX = { wb: this, sheet: sheet, row: r, col: c, dr: cell.calc ? cell.dr : 0, dc: 0, array: !!cell.arr };
       try { v = evaluate(ast, CTX); } catch (e) { v = ERR.value; console.warn && console.warn('formula', sheet, addr(r, c), cell.f, e); }
       CTX = prev;
-      if (isRng(v)) v = v.r1 === v.r2 && v.c1 === v.c2 ? v.get(0, 0) : scalarOfAt(v, r, c);
+      if (isRng(v)) v = (v.r1 === v.r2 && v.c1 === v.c2) || cell.arr ? v.get(0, 0) : scalarOfAt(v, r, c);
       if (Array.isArray(v)) v = matrixOf(v)[0][0];
       if (v === MISSING || v === undefined) v = 0;
       if (v == null && cell.f) v = 0;

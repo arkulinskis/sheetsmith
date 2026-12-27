@@ -1609,7 +1609,7 @@ def export_xlsx(state, bp, closed=()):
                 for j, col in enumerate(t["columns"]):
                     c = row["c"][j] if j < len(row["c"]) else None
                     if col.get("calc") and not (c and (c.get("v") not in (None, "") or c.get("f"))):
-                        grid[(r, c1 + j)] = {"f": shift_formula(col["calc"], k, 0), "z": col.get("fmt"), "tb": t["name"]}
+                        grid[(r, c1 + j)] = {"f": shift_formula(col["calc"], k, 0), "arr": col.get("arr"), "z": col.get("fmt"), "tb": t["name"]}
                     elif c:
                         grid[(r, c1 + j)] = dict(c, z=cell_fmt(c) or col.get("fmt"), tb=t["name"])
             last = hdr + max(1, len(rows))
@@ -1634,7 +1634,7 @@ def export_xlsx(state, bp, closed=()):
                 sa = ' s="%d"' % s if s else ""
                 v = cell.get("v")
                 if cell.get("f"):
-                    cells.append('<c r="%s"%s><f>%s</f></c>' % (ref, sa, escape(file_formula(cell["f"], cell.get("tb")))))
+                    cells.append('<c r="%s"%s><f%s>%s</f></c>' % (ref, sa, ' t="array" ref="%s"' % ref if cell.get("arr") else "", escape(file_formula(cell["f"], cell.get("tb")))))
                 elif isinstance(v, bool):
                     cells.append('<c r="%s"%s t="b"><v>%d</v></c>' % (ref, sa, 1 if v else 0))
                 elif isinstance(v, (int, float)):
@@ -1657,7 +1657,7 @@ def export_xlsx(state, bp, closed=()):
                     a = ' totalsRowLabel="%s"' % escape(col["totalsLabel"], {'"': "&quot;"})
                 elif col.get("totalsFn"):
                     a = ' totalsRowFunction="%s"' % col["totalsFn"]
-                calc = "<calculatedColumnFormula>%s</calculatedColumnFormula>" % escape(file_formula(col["calc"], t["name"])) if col.get("calc") and not re.search(r"(?<![A-Za-z\[])\$?[A-Z]{1,3}\$?\d", col["calc"]) else ""
+                calc = "<calculatedColumnFormula%s>%s</calculatedColumnFormula>" % (' array="1"' if col.get("arr") else "", escape(file_formula(col["calc"], t["name"]))) if col.get("calc") and not re.search(r"(?<![A-Za-z\[])\$?[A-Z]{1,3}\$?\d", col["calc"]) else ""
                 cols.append('<tableColumn id="%d" name="%s"%s>%s</tableColumn>' % (j + 1, escape(col["name"], {'"': "&quot;"}), a, calc))
             z.writestr("xl/tables/table%d.xml" % tno,
                        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="%d" name="%s" displayName="%s" ref="%s"%s>'

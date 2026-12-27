@@ -2599,6 +2599,7 @@
           if (nm === 'msgbox') { msg(args); args.slice(1).forEach(function (a) { read(a.e); }); return; }
           args.forEach(function (a) { read(a.e); });
           if (procs[nm] && nm !== p.lname) { runs(nm); return; }
+          if (nm === 'createobject' || /^(shell|getobject|dir|kill|sendkeys)$/.test(nm)) { unclear('another program or file'); return; }
           if (V.known(nm) || nm === 'calculate') return;
           unclear('unknown ' + n.name); return;
         }
