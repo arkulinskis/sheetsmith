@@ -157,6 +157,7 @@
         else { pin.put(x.s, x.a, x.col ? null : { f: x.f }); v = pin.value(x.s, x.a); pin.put(x.s, x.a, SE.isErr(x.v) ? { v: x.v.code, t: 'e' } : { v: x.v }); }
         if (compare(x.v, v) !== 'diff') return say('follows', 'The formula itself agrees. It reads a cell that is different, higher up in this list.');
       }
+      if (CLOCKY.test(f)) return say('clock', 'It reads today\'s date or the time. ' + (saved ? 'We calculated for the moment the file was saved, and Excel had calculated it a little earlier.' : 'The file doesn\'t say when it was saved, so we used now.'));
       if (isNum(x.v) && isNum(x.ours) && x.v && Math.abs(x.v - x.ours) < 1e-9 * Math.abs(x.v)) {
         for (var n = 15; n > 9 && +x.v.toPrecision(n) !== +x.ours.toPrecision(n);) n--;
         return say('near', 'The first ' + n + ' digits agree. Excel and Sheetsmith round differently on the way to the result.');

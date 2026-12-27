@@ -146,7 +146,7 @@
     location.hash = '#landing';
     await until(() => window.UI_READY && location.hash === '#landing' && document.querySelector('.ss-pcard'), 'examples on the landing page', 40000);
     const ex = document.querySelector('.ss-pcard').getAttribute('href');
-    PUBLIC.push(ex, ex + '/screens', ex + '/rules', ex + '/macros', ex + '/preview', ex + '/get');
+    PUBLIC.push(ex, ex + '/proof', ex + '/screens', ex + '/rules', ex + '/macros', ex + '/preview', ex + '/get');
     for (const h of PUBLIC) { await page(h); scan(h + ' ' + w); }
     await page('#auth/signup', () => $$('.au-card input').length >= 3);
     const inputs = $$('.au-card input[type=text], .au-card input[type=email], .au-card input[type=password]');

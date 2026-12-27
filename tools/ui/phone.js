@@ -31,7 +31,7 @@
     location.hash = '#landing';
     await until(() => window.UI_READY && location.hash === '#landing' && document.querySelector('.ss-pcard'), 'examples on the landing page', 40000);
     const ex = document.querySelector('.ss-pcard').getAttribute('href');
-    for (const h of [ex, ex + '/screens', ex + '/rules', ex + '/macros', ex + '/preview', ex + '/get']) await check(h, () => document.querySelector('.st-tab'));
+    for (const h of [ex, ex + '/proof', ex + '/screens', ex + '/rules', ex + '/macros', ex + '/preview', ex + '/get']) await check(h, () => document.querySelector('.st-tab'));
     // sign up so the member pages can be checked too
     location.hash = '#auth/signup';
     await until(() => window.UI_READY && $$('.au-card input').length >= 3, 'sign-up form');

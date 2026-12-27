@@ -32,4 +32,18 @@ for w in wrong[:12]:
     print("app and server differ:", w)
 assert not verdict, "%d values are allowed by one side and refused by the other" % len(verdict)
 assert len(wrong) == 0, "%d messages differ" % len(wrong)
+
+# guards and macro notes chosen in the studio arrive in the downloaded app's own server; those left off don't
+import sys  # noqa: E402
+sys.path.insert(0, str(ROOT / "tools" / "testing"))
+from apprun import Run  # noqa: E402
+g = {"id": "gOrders-Qty-whole", "tb": "Orders", "col": "Qty", "kind": "whole", "min": 0, "mode": "stop"}
+run = Run("Guards", {"guards": [g, dict(g, id="x2", mode="off"), dict(g, id="x3", col="Nope")], "notes": {"neworder": "Our own words"}})
+try:
+    page = run.start()
+    assert "Our own words" in page, "the reworded note is in the app"
+    conf = json.loads(run.raw("/api/state")[1])["conf"]["guards"]
+    assert [(x["id"], x["mode"], x["min"]) for x in conf] == [("gOrders-Qty-whole", "stop", 0)], conf
+finally:
+    run.close()
 print("GUARDS OK (%d values, the same answer in the app and the server)" % len(app))

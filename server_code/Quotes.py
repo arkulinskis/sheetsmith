@@ -170,7 +170,7 @@ def project_quote(project_id):
         return C.fail("Only the owner can see this project's quote.")
     rows = list(app_tables.quotes.search(tables.order_by("updated", ascending=False), project=p))
     if C.is_admin(me):
-        return C.ok(quote=None, token=rows[0]["token"] if rows else None)
+        return C.ok(quote=None, token=rows[0]["token"] if rows and rows[0]["status"] in OPEN else None)
     rows = [q for q in rows if q["status"] != "draft" or (q["data"] or {}).get("ask") is not None]
     return C.ok(quote=_mine(rows[0]) if rows else None)
 
