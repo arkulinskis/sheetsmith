@@ -188,7 +188,7 @@ table.sheet td input { width: 100%; min-height: 0; padding: 2px 4px; border-radi
 .log { display: grid; gap: 0; }
 .log .row { display: flex; gap: 12px; padding: 11px 16px; border-bottom: 1px solid var(--line); align-items: baseline; }
 .log .row:last-child { border-bottom: 0; }
-.log .who { font-weight: 700; min-width: 0; }
+.log .who { font-weight: 700; flex: none; max-width: 40%; overflow-wrap: anywhere; }
 .log .when { margin-left: auto; color: var(--faint); font-size: .82rem; white-space: nowrap; }
 .log .what { min-width: 0; overflow-wrap: anywhere; }
 .log .log-more { padding: 10px 16px; margin: 0; }
@@ -317,7 +317,7 @@ button.pill:hover { color: var(--ink); }
 .tl-add .field > span { font-size: 1.02rem; } .tl-add input:not([type=checkbox]), .tl-add select, .tl-add textarea { min-height: 54px; font-size: 1.15rem; padding: 12px 14px; } .tl-add .affix input { padding-left: 32px; } .tl-add .affix b { top: 14px; }
 .tl-add .toggle { min-height: 54px; } .tl-add .toggle input { width: 28px; height: 28px; }
 .tl-big { width: 100%; min-height: 60px; font-size: 1.15rem; position: sticky; bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 5; }
-.tl-added { margin-top: 18px; }
+.tl-added { margin: 0 0 14px; } .tl-added:empty { display: none; }
 @media (min-width: 861px) { .tl-big { bottom: 14px; } }
 @media (max-width: 860px) { .tl-wait { flex-direction: column; } .tl-wait .actions { width: 100%; } .tl-wait .btn { flex: 1; } .line:has(select) { flex-wrap: wrap; } .gridbar { flex-wrap: wrap; } }
 .second { margin-top: 16px; color: var(--muted); } .second summary { cursor: pointer; min-height: 32px; } .second p { margin: 6px 0 0; max-width: 60ch; }

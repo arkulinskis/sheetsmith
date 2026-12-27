@@ -1142,11 +1142,15 @@ class Store(object):
             out["ops"] = ops  # so the person can look at both versions and decide, like with any other change
         return out
 
+    def row_now(self, tb, rid):
+        return next((x for x in self.state.get("tables", {}).get(tb, {"rows": []})["rows"] if x["id"] == rid), None) if tb and rid else None
+
     # ---- changes that wait for approval
     def propose(self, ops, p, batch, macro, label):
         lines, now = [], dt.datetime.now().isoformat(timespec="seconds")
         for op in ops[:40]:
-            lines.append(describe(op, self.bp, old_value(self.state, op)))
+            row = self.row_now(op.get("tb"), op.get("id")) if op.get("t") in ("rset", "rdel") else None
+            lines.append(describe(op, self.bp, old_value(self.state, op)) + (" (%s)" % row_label(row, op["tb"]) if row else ""))
         self.daily_backup()
         sheets = list(dict.fromkeys(self.op_sheet(op) for op in ops))
         if batch:
@@ -1470,6 +1474,9 @@ class Store(object):
             may = r[10] and not r[11] and all(p.level(s) >= ASK for s in json.loads(r[7] or "[]"))
             out.append({"n": r[0], "rev": r[1], "at": r[2], "who": r[3], "text": r[4], "tb": r[5], "rid": r[6], "back": r[9] if p.level(self.sheet_of.get(r[5])) >= EDIT else None, "kind": r[8] or "",
                         "undo": r[10] if may else 0, "undone": bool(r[11])})
+            row = None if rid else self.row_now(r[5], r[6])
+            if row:
+                out[-1]["row"] = row_label(row, r[5])
             if len(out) >= limit:
                 break
         return out
@@ -1483,7 +1490,7 @@ class Store(object):
         for t, sh, tb, rid, col, a, old, new in self.db.execute("SELECT t, sh, tb, rid, col, a, old, new FROM edits WHERE log_id=? ORDER BY id LIMIT 500", (log_id,)):
             old, new = json.loads(old or "null"), json.loads(new or "null")
             op = {"t": t, "tb": tb, "id": rid, "s": sh, "a": a}
-            row = next((x for x in self.state.get("tables", {}).get(tb, {"rows": []})["rows"] if x["id"] == rid), None) if tb else None
+            row = self.row_now(tb, rid)
             if t in ("rset", "cell"):
                 kind = col_type(tb, col) if tb else ""
                 say = lambda c: nice(cell_text(c), kind)
@@ -2349,7 +2356,7 @@ def page_for(p):
             if closed:
                 d["bp"] = st.bp_for(p)
                 d["app"] = dict(app, screens=[x for x in app.get("screens", []) if x.get("sheet") not in closed], actions=[x for x in app.get("actions", []) if x.get("sheet") not in closed],
-                                guards=[])
+                                guards=[], notes={k: v for k, v in (app.get("notes") or {}).items() if not set((app.get("noteSheets") or {}).get(k, closed)) & set(closed)}, noteSheets={})
             elif "guards" in app:
                 d["app"] = dict(app, guards=[])  # the server has its own list by now
     if key not in PAGES:

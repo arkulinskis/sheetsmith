@@ -106,7 +106,7 @@
       title: title, subtitle: st.subtitle || '', color: st.color || bp.app.color, appId: st.appId || SS.slug(title) + '-' + Math.abs(hashStr(JSON.stringify(bp.file || {}) + title)).toString(36),
       screens: SS.screens(bp, st), actions: SS.actions(bp, st).filter(function (a) { return !a.hidden; }),
       events: st.events !== false, macros: st.macros !== false, readOnly: !!st.readOnly,
-      notes: SS.macroTexts(bp, st), guards: Object.assign({}, st.guards || {})
+      notes: SS.macroTexts(bp, st), noteSheets: SS.macroSheets(bp), guards: Object.assign({}, st.guards || {})
     };
   };
   /* What every macro does, in plain words: read from its code by rules (SE.vba.notes), or the owner's own words
@@ -117,6 +117,7 @@
     if (noteCache) noteCache.set(bp, n);
     return n;
   };
+  SS.macroSheets = function (bp) { var n = SS.macroNotes(bp), o = {}; Object.keys(n).forEach(function (k) { o[k] = n[k].sheets; }); return o; };
   SS.macroTexts = function (bp, st) {
     var auto = SS.macroNotes(bp), own = (st && st.notes) || {}, out = {};
     Object.keys(auto).forEach(function (k) { out[k] = own[k] || auto[k].text; });

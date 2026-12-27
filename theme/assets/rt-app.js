@@ -600,7 +600,7 @@
     }).join('') + (MODE === 'server' ? (waitN || active === 'waiting' ? navPage('waiting', 'check', active, waitN || '') : '') + navPage('activity', 'clock', active) + navPage('backups', 'copies', active) + navPage('tools', 'sliders', active, excelSay ? '!' : '') : '');
   }
   function navPage(id, ic, active, n) {
-    return '<a href="#' + id + '" class="' + (active === id || (id === 'tools' && TOOLS[active]) ? 'on' : '') + '">' + icon(ic) + '<span>' + pageName(id) + '</span>' + (n ? '<span class="count tl-n">' + n + '</span>' : '') + '</a>';
+    return '<a href="#' + id + '" class="' + (active === id || (id === 'tools' && active !== 'waiting' && TOOLS[active]) ? 'on' : '') + '">' + icon(ic) + '<span>' + pageName(id) + '</span>' + (n ? '<span class="count tl-n">' + n + '</span>' : '') + '</a>';
   }
   function statusPill() {
     if (status === 'preview') return '<span class="pill preview"><span class="dot"></span>Preview</span>';
@@ -1312,7 +1312,7 @@
   function logWhen(at) { return new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
   function logRow(it, text) {
     var many = it.undo > 1 || /^macro:/.test(it.kind || '');
-    return '<div class="row"><span class="who">' + esc(it.who || 'Someone') + '</span><span class="what">' + esc(text == null ? it.text : text) + (it.undone ? ' <span class="tag">undone</span>' : '') +
+    return '<div class="row"><span class="who">' + esc(it.who || 'Someone') + '</span><span class="what">' + esc(text == null ? it.text : text) + (it.row ? ' <span class="muted small">' + esc(it.row) + '</span>' : '') + (it.undone ? ' <span class="tag">undone</span>' : '') +
       (many ? ' <button class="linkbtn tl-steps" data-steps="' + it.n + '" aria-expanded="false">Show each change</button>' : '') + '</span>' +
       (it.undo && !APP.readOnly ? '<button class="btn sm" data-undo="' + it.n + '" data-many="' + it.undo + '">' + icon('back') + (it.undo > 1 ? 'Undo all ' + it.undo : 'Undo') + '</button>'
         : it.back && !APP.readOnly ? '<button class="btn sm" data-undelete="' + it.back + '">' + icon('back') + 'Bring back</button>' : '') + '<span class="when">' + esc(logWhen(it.at)) + '</span></div>';
@@ -1664,7 +1664,7 @@
         if (!d.on) {
           var can = d.here || d.code;
           view.innerHTML = pageHead('users', 'People and access', lead) + '<p>It is off: everyone who can open the app sees and changes everything.</p>' + (can ?
-            '<form class="tl-start" data-start><h2>Switch it on</h2><p class="muted">You become the owner, who always sees and changes everything. Then you add the others.</p><label class="field"><span>Your name</span><input type="text" name="name" maxlength="40" required minlength="2" value="' + esc(store_get('who', '')) + '"></label><label class="field"><span>Your code (at least 4 characters)</span><input type="password" name="code" required minlength="4" autocomplete="new-password"></label><button class="btn primary">Switch it on</button><p class="small muted">If every owner loses their code: on the computer that runs the app, start it with <b>python server.py --roles-off</b>.</p></form>'
+            '<form class="tl-start" data-start><h2>Switch it on</h2><p class="muted">You become the owner, who always sees and changes everything. Then you add the others.</p><label class="field"><span>Your name</span><input type="text" name="name" maxlength="40" required minlength="2" value="' + esc(store_get('who', '')) + '"></label><label class="field"><span>Your code (at least 4 characters)</span><input type="password" name="code" required minlength="4" autocomplete="new-password"></label><button class="btn primary">Switch it on</button><p class="small muted">If every owner loses their code: on the computer that runs the app, start it with <code>python server.py --roles-off</code>.</p></form>'
             : '<p class="note">' + icon('info') + 'Switch it on at the computer that runs the app: open this page there. That way nobody can shut the others out from a phone.</p>');
           var f = view.querySelector('[data-start]');
           if (f) f.addEventListener('submit', function (e) { e.preventDefault(); busy(f.querySelector('.btn'), store.flush().then(function () { return ownerCall('api/people', { do: 'start', name: f.name.value, code: f.code.value }); }).then(function () { location.reload(); }, sayNo)); });
@@ -1785,7 +1785,7 @@
     if (ro(t.sheet)) { view.innerHTML = pageHead(sc.icon, pageName(current), 'You can look at this list, but not add to it.', '', sc.id); return; }
     var cols = all.filter(function (c) { return c.type !== 'formula' && !c.hidden && (!f.cols || !f.cols.length || f.cols.indexOf(c.name) >= 0 || c.required); }), keepNames = f.keep || [], auto = {}, mine = ui['add.' + sc.id] = ui['add.' + sc.id] || [];
     var draft = store_get(dkey, null) || {};
-    view.innerHTML = '<div class="tl-add"><a class="tl-back" href="#' + encodeURIComponent(sc.id) + '">' + icon('up') + esc(sc.label) + '</a><h1>' + esc(pageName(current)) + '</h1><form novalidate></form><div class="tl-added" aria-live="polite"></div></div>';
+    view.innerHTML = '<div class="tl-add"><a class="tl-back" href="#' + encodeURIComponent(sc.id) + '">' + icon('up') + esc(sc.label) + '</a><h1>' + esc(pageName(current)) + '</h1><div class="tl-added" aria-live="polite"></div><form novalidate></form></div>';
     var form = view.querySelector('form'), list = view.querySelector('.tl-added');
     var fill = function (start) {
       form.innerHTML = cols.map(function (c) {
@@ -1800,7 +1800,7 @@
     var paint = view.ssRefresh = function () {
       var q = (store.queue || []).reduce(function (n, b) { return n + b.ops.filter(function (o) { return o.t === 'radd' && o.tb === t.name; }).length; }, 0);
       list.innerHTML = (q ? '<p class="note">' + icon('wifi') + plural(q, 'row') + (q === 1 ? ' is' : ' are') + ' waiting on this phone. ' + (q === 1 ? 'It goes' : 'They go') + ' to the server once it can be reached. You can go on adding.</p>' : '') +
-        mine.slice(-6).reverse().map(function (x) { return '<div class="line"><div><b>' + esc(x.name) + '</b><span>' + x.say + '</span></div></div>'; }).join('');
+        mine.slice(-3).reverse().map(function (x) { return '<div class="line"><div><b>' + esc(x.name) + '</b><span>' + x.say + '</span></div></div>'; }).join('');
     };
     fill(draft); paint();
     form.addEventListener('input', function () { store_set(dkey, typed()); });
