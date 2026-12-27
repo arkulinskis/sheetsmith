@@ -37,8 +37,10 @@
     name: new XErr('#NAME?'), num: new XErr('#NUM!'), nul: new XErr('#NULL!'), calc: new XErr('#CALC!') };
   function isErr(v) { return v instanceof XErr; }
   function errOf(code) { for (var k in ERR) if (ERR[k].code === code) return ERR[k]; return new XErr(code); }
-  SE.XErr = XErr; SE.ERR = ERR; SE.isErr = isErr; SE.errOf = errOf;
+  var LOCKED = new XErr('#LOCKED');
+  SE.LOCKED = LOCKED; SE.XErr = XErr; SE.ERR = ERR; SE.isErr = isErr; SE.errOf = errOf;
 
+  /* SE.clock: a time to calculate at instead of now (the studio's proof uses the moment the file was saved). */
   /* Dates are Excel serial numbers (1900 system, with Excel's 29 Feb 1900). */
   var EPOCH = Date.UTC(1899, 11, 30);
   function serialToParts(serial) {
@@ -54,8 +56,8 @@
     var days = Math.round((Date.UTC(y, m - 1, d) - EPOCH) / 86400000);
     return days < 61 ? days - 1 : days;
   }
-  function todaySerial() { var n = new Date(); return dateToSerial(n.getFullYear(), n.getMonth() + 1, n.getDate()); }
-  function nowSerial() { var n = new Date(); return todaySerial() + (n.getHours() * 3600 + n.getMinutes() * 60 + n.getSeconds()) / 86400; }
+  function todaySerial() { var n = SE.clock ? new Date(SE.clock) : new Date(); return dateToSerial(n.getFullYear(), n.getMonth() + 1, n.getDate()); }
+  function nowSerial() { var n = SE.clock ? new Date(SE.clock) : new Date(); return todaySerial() + (n.getHours() * 3600 + n.getMinutes() * 60 + n.getSeconds()) / 86400; }
   function isoToSerial(s) {
     var m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(String(s || '').trim());
     if (!m) return null;
@@ -899,6 +901,7 @@
     function rngOf(node) {
       var sheet = node.sheet ? wb.sheetName(node.sheet) : ctx.sheet;
       if (sheet == null) throw ERR.ref;
+      if (wb.locked[sheet]) wb._hit = true;
       if (node.t === 'ref') {
         var r = node.ar ? node.r : node.r + (ctx.dr || 0), c = node.ac ? node.c : node.c + (ctx.dc || 0);
         if (r < 1 || c < 1) throw ERR.ref;
@@ -1056,8 +1059,8 @@
 
   WB.prototype.index = function () {
     var self = this;
-    this.sheetsByName = {}; this.sheetsLower = {};
-    this.bp.sheets.forEach(function (s) { self.sheetsByName[s.name] = s; self.sheetsLower[s.name.toLowerCase()] = s.name; });
+    this.sheetsByName = {}; this.sheetsLower = {}; this.locked = {}; this.anyLocked = false;
+    this.bp.sheets.forEach(function (s) { self.sheetsByName[s.name] = s; if (s.locked) self.locked[s.name] = self.anyLocked = true; self.sheetsLower[s.name.toLowerCase()] = s.name; });
     this.tables = {}; this.tablesLower = {};
     (this.bp.tables || []).forEach(function (t) {
       var ar = parseArea(t.ref);
@@ -1112,6 +1115,7 @@
   };
 
   WB.prototype.tableRange = function (t, spec, ctx) {
+    if (t.locked || this.locked[t.sheet]) this._hit = true;
     var c1 = t._c1, c2 = t._c2;
     if (spec.c1) { var j1 = this.colIndex(t, spec.c1), j2 = this.colIndex(t, spec.c2 || spec.c1); if (j1 < 0 || j2 < 0) throw ERR.ref; c1 = t._c1 + Math.min(j1, j2); c2 = t._c1 + Math.max(j1, j2); }
     var r1 = t._d1, r2 = Math.max(t._d2, t._d1 - 1);
@@ -1184,15 +1188,19 @@
     return a;
   };
   /* The value at (r, c), calculating formulas as needed (cached until the next change). */
+  /* A sheet this person has no access to (bp.sheets[].locked) has no values here. Whatever needs one is #LOCKED, also when
+     an IFERROR would hide it: a wrong number is worse than none. _hit says that the calculation touched such a sheet. */
   WB.prototype.value = function (sheet, r, c) {
+    if (this.locked[sheet]) { this._hit = true; return LOCKED; }
     var key = sheet + '!' + r + ',' + c;
-    if (key in this.cache) return this.cache[key];
+    if (key in this.cache) { if (this.cache[key] === LOCKED) this._hit = true; return this.cache[key]; }
     var cell = this.cellAt(sheet, r, c);
     if (!cell) return null;
     if (!cell.f) return cell.t === 'e' && typeof cell.v === 'string' ? errOf(cell.v) : (cell.v === undefined ? null : cell.v);
     if (this.busy[key]) return 0;  // circular reference: Excel shows 0 too
     this.busy[key] = true;
-    var ast = this.ast(cell.f), v;
+    var ast = this.ast(cell.f), v, before = this._hit;
+    this._hit = false;
     if (!ast) v = ERR.name;
     else {
       var prev = CTX;
@@ -1204,6 +1212,8 @@
       if (v === MISSING || v === undefined) v = 0;
       if (v == null && cell.f) v = 0;
     }
+    if (this._hit) v = LOCKED;
+    this._hit = this._hit || before || false;
     delete this.busy[key];
     this.cache[key] = v;
     return v;
@@ -1214,10 +1224,13 @@
   WB.prototype.evalAt = function (f, sheet, r, c, dr, dc) {
     var ast = this.ast(f);
     if (!ast) return ERR.name;
-    var prev = CTX;
+    var prev = CTX, before = this._hit;
     CTX = { wb: this, sheet: sheet, row: r, col: c, dr: dr || 0, dc: dc || 0 };
     var v;
-    try { v = evaluate(ast, CTX); } catch (e) { v = ERR.value; }
+    this._hit = false;
+    try { v = evaluate(ast, CTX); if (this.anyLocked && isRng(v) && !this.locked[v.sheet]) v.each(function () {}); } catch (e) { v = ERR.value; }
+    if (this._hit) v = LOCKED;
+    this._hit = before;
     CTX = prev;
     return v;
   };
@@ -1278,7 +1291,7 @@
         noteWas(op, cur);
         if (cur.s != null) nc.s = cur.s;
         if (op.f) nc.f = op.f; else if (op.v != null && op.v !== '') nc.v = op.v;
-        if (op.z) nc.z = op.z; else if (cur.z) nc.z = cur.z;
+        if (op.z) nc.z = op.z; else if (cur.z && !op.nz) nc.z = cur.z;
         if (nc.v == null && !nc.f && nc.s == null && !nc.z) delete sc.cells[op.a]; else sc.cells[op.a] = nc;
         return true;
       }
@@ -1287,7 +1300,7 @@
         if (tb.rows.some(function (r) { return r.id === op.id; })) return false;
         var row = { id: op.id, c: (op.c || []).map(function (x) { return x ? copyCell(x) : null; }) };
         var at = op.after ? tb.rows.findIndex(function (r) { return r.id === op.after; }) : -1;
-        if (op.at === 0) tb.rows.unshift(row); else if (at >= 0) tb.rows.splice(at + 1, 0, row); else tb.rows.push(row);
+        if (op.pos >= 0) tb.rows.splice(Math.min(op.pos, tb.rows.length), 0, row); else if (op.at === 0) tb.rows.unshift(row); else if (at >= 0) tb.rows.splice(at + 1, 0, row); else tb.rows.push(row);
         return true;
       }
       case 'rset': {
@@ -1298,7 +1311,7 @@
         noteWas(op, old);
         if (old.s != null) cell.s = old.s;
         if (op.f) cell.f = op.f; else if (op.v != null && op.v !== '') cell.v = op.v;
-        if (op.z) cell.z = op.z; else if (old.z) cell.z = old.z;
+        if (op.z) cell.z = op.z; else if (old.z && !op.nz) cell.z = old.z;
         rw.c[op.ci] = cell.v == null && !cell.f && cell.s == null && !cell.z ? null : cell;
         return true;
       }
@@ -1427,6 +1440,7 @@
     if (/^".*"$/.test(f)) return f.slice(1, -1).split(',').map(function (x) { return x.trim(); }).filter(Boolean);
     var val = this.evalAt(f, sheet, r, c, r - v.origin.r1, c - v.origin.c1), out = [], seen = {};
     var push = function (x) { if (x == null || x === '' || isErr(x)) return; var k = toStr(x); if (!seen[k]) { seen[k] = 1; out.push(x); } };
+    if (val === LOCKED) { out.locked = true; return out; }  // the choices are on a sheet this person can't see
     if (isRng(val)) val.each(push);
     else if (Array.isArray(val)) matrixOf(val).forEach(function (row) { row.forEach(push); });
     else if (typeof val === 'string') val.split(',').forEach(function (x) { push(x.trim()); });
@@ -1444,6 +1458,7 @@
     switch (rule.type) {
       case 'list': {
         var opts = this.listOptions(v, sheet, r, c);
+        if (opts.locked) return { ok: true };
         var ok = opts.some(function (o) { return toStr(o).toLowerCase() === toStr(value).toLowerCase(); });
         return ok ? { ok: true } : fail('Pick one of: ' + opts.slice(0, 12).map(toStr).join(', ') + (opts.length > 12 ? '…' : ''));
       }
@@ -1460,7 +1475,7 @@
       case 'custom': {
         // evaluate with the new value in place
         var res2 = this.withValue(sheet, r, c, value, function () { return self.evalAt(rule.f1, sheet, r, c, dr, dc); });
-        return toBool(scalarOf(res2)) === true ? { ok: true } : fail('That value isn\'t allowed here.');
+        return res2 === LOCKED || toBool(scalarOf(res2)) === true ? { ok: true } : fail('That value isn\'t allowed here.');
       }
     }
     return { ok: true };
@@ -1579,6 +1594,151 @@
       return n;
     }
     return s;
+  };
+
+  /* ------------------------------------------------------------------------------------------ input guards */
+  /* A guard: {id, tb, col, kind, min, max, list, mode: off | warn | stop}. The same rules as guard_problem in server.py,
+     which has the last word: tools/testing/test_guards.py runs both on the same values. */
+  function guardKey(v) { return typeof v === 'number' ? 'n' + (+v.toFixed(9)) : 't' + (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v)).trim().toLowerCase(); }
+  function guardSay(v, date) { return date ? serialToIso(Math.floor(v)) : String(+(+v).toFixed(6)); }
+  SE.guardKey = guardKey;
+  SE.guardProblem = function (g, cell, others) {
+    if (cell && cell.f) return '';
+    var v = cell ? cell.v : null, k = g.kind, num = typeof v === 'number';
+    if (v == null || (typeof v === 'string' && !v.trim())) return k === 'filled' ? 'This can\'t be left empty.' : '';
+    if (k === 'date' || k === 'number' || k === 'whole') {
+      if (!num) return 'This should be a ' + (k === 'date' ? 'date' : 'number') + ', not \u201c' + (String(v).length <= 40 ? v : String(v).slice(0, 38) + '…') + '\u201d.';
+      if (k === 'whole' && v !== Math.trunc(v)) return 'This should be a whole number.';
+      var lo = g.min, hi = g.max, d = k === 'date';
+      if ((lo != null && v < lo) || (hi != null && v > hi)) return 'This should be ' + (lo != null && hi != null ? 'between ' + guardSay(lo, d) + ' and ' + guardSay(hi, d) : lo != null ? guardSay(lo, d) + ' or ' + (d ? 'later' : 'more') : guardSay(hi, d) + ' or ' + (d ? 'earlier' : 'less')) + '.';
+    } else if (k === 'oneof') {
+      var t = (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v)).trim().toLowerCase();
+      if (!g.list.some(function (x) { return guardKey(x) === guardKey(v) || String(x).trim().toLowerCase() === t; })) return 'This should be one of: ' + g.list.slice(0, 12).join(', ') + '.';
+    } else if (k === 'unique') {
+      if (others && others[guardKey(v)]) return '\u201c' + v + '\u201d is already in this list.';
+    } else if (k === 'length' && g.max != null && String(v).length > g.max) return 'This should be at most ' + g.max + ' characters.';
+    return '';
+  };
+  /* What the guards say about changes that are already in wb.state: [{id, ci, tb, col, mode, message}]. */
+  SE.guardCheck = function (wb, guards, ops) {
+    var out = [], touched = {};
+    ops.forEach(function (op) {
+      var t = op.tb && wb.tableByName(op.tb); if (!t) return;
+      var row = wb.rows(t).find(function (r) { return r.id === op.id; }); if (!row) return;
+      if (op.t === 'radd') t.columns.forEach(function (c, j) { touched[t.name + '|' + op.id + '|' + j] = { t: t, row: row, j: j }; });
+      else if (op.t === 'rset') { var k = t.name + '|' + op.id + '|' + op.ci; if (!touched[k]) touched[k] = { t: t, row: row, j: op.ci, was: op.was }; }
+    });
+    Object.keys(touched).forEach(function (k) {
+      var x = touched[k], cell = x.row.c[x.j], col = x.t.columns[x.j].name;
+      if (x.was && (x.was.f || null) === ((cell && cell.f) || null) && (x.was.f || (x.was.v == null ? '' : x.was.v) === (cell && cell.v != null ? cell.v : ''))) return;  // as it was
+      guards.forEach(function (g) {
+        if (g.mode !== 'warn' && g.mode !== 'stop' || g.tb !== x.t.name || g.col !== col) return;
+        var others = null;
+        if (g.kind === 'unique') { others = {}; wb.rows(x.t).forEach(function (r) { var c = r.c[x.j]; if (r !== x.row && c && c.v != null && c.v !== '') others[guardKey(c.v)] = 1; }); }
+        var m = SE.guardProblem(g, cell, others);
+        if (m) out.push({ tb: g.tb, id: x.row.id, ci: x.j, col: col, mode: g.mode, message: m });
+      });
+    });
+    return out;
+  };
+  /* The rows a guard would complain about today. */
+  SE.guardExceptions = function (wb, g) {
+    var t = wb.tableByName(g.tb), j = t ? wb.colIndex(t, g.col) : -1, seen = {}, out = [];
+    if (j < 0) return out;
+    wb.rows(t).forEach(function (r, i) {
+      var c = r.c[j], m = SE.guardProblem(g, c, seen);
+      if (m) out.push({ id: r.id, r: t._d1 + i, v: c ? c.v : null, message: m });
+      if (c && c.v != null && c.v !== '') seen[guardKey(c.v)] = 1;
+    });
+    return out;
+  };
+  function niceUp(n) { var p = Math.pow(10, Math.floor(Math.log(n) / Math.LN10)); return [1, 2, 5, 10].map(function (m) { return m * p; }).filter(function (x) { return x >= n; })[0]; }
+  /* Guards the data itself suggests: what (almost) every row already keeps to. specs: the screen's columns (their types). */
+  SE.suggestGuards = function (wb, t, specs) {
+    var out = [], rows = wb.rows(t), n = rows.length;
+    if (n < 8) return out;
+    var push = function (g) { g.tb = t.name; g.mode = 'off'; g.bad = SE.guardExceptions(wb, g); if (g.bad.length <= Math.max(1, Math.floor(n * 0.1))) { g.id = 'g' + t.name + '-' + g.col.replace(/\W+/g, '') + '-' + g.kind; out.push(g); } };
+    t.columns.forEach(function (c, j) {
+      if (c.calc) return;
+      var spec = (specs || []).filter(function (s) { return s.name === c.name; })[0] || {}, type = spec.type || '', cells = rows.map(function (r) { return r.c[j]; });
+      if (cells.some(function (x) { return x && x.f; })) return;
+      var vals = cells.map(function (x) { return x ? x.v : null; }).filter(function (v) { return v != null && v !== ''; }), nums = vals.filter(function (v) { return typeof v === 'number'; }).sort(function (a, b) { return a - b; });
+      if (vals.length < 8) return;
+      var most = nums.length >= vals.length * 0.9, rule = wb.validationAt(t.sheet, t._d1, t._c1 + j), idLike = /(#|\bno\.?|number|\bid|code|sku|ref)$/i.test(c.name);
+      var keys = {}, distinct = 0; vals.forEach(function (v) { var k = guardKey(v); if (!keys[k]) { keys[k] = 0; distinct++; } keys[k]++; });
+      if (most && /date/.test(type)) {
+        var y = function (s) { return +serialToIso(Math.floor(s)).slice(0, 4); }, q = nums[Math.floor(nums.length * 0.05)], top = nums[Math.floor((nums.length - 1) * 0.95)];
+        push({ col: c.name, kind: 'date', min: dateToSerial(y(q) - 1, 1, 1), max: dateToSerial(y(top) + 2, 12, 31) });
+      } else if (most && !/time/.test(type)) {
+        var g = { col: c.name, kind: nums.every(function (v) { return v === Math.trunc(v); }) && !/money|percent/.test(type) ? 'whole' : 'number' }, mid = nums[Math.floor(nums.length / 2)], neg = nums.filter(function (v) { return v < 0; }).length;
+        if (neg <= n * 0.1) g.min = 0;
+        var far = nums.filter(function (v) { return mid > 0 && v > mid * 20; }).length;
+        if (!idLike && far && far <= n * 0.1) g.max = niceUp(nums[nums.length - 1 - far] * 2);
+        push(g);
+      } else if (!nums.length && distinct >= 2 && distinct <= 12 && distinct <= vals.length / 3 && !(rule && rule.rule.type === 'list' && !/^"/.test(rule.rule.f1 || ''))) {
+        // choices that come from a list elsewhere in the workbook change with it, so those are left to the workbook's own rule
+        var given = rule && rule.rule.type === 'list' ? wb.listOptions(rule, t.sheet, t._d1, t._c1 + j).map(toStr) : [], list = given.slice(), by = {};
+        vals.forEach(function (v) { by[toStr(v)] = (by[toStr(v)] || 0) + 1; });
+        if (!given.length) Object.keys(by).sort(function (a, b) { return by[b] - by[a]; }).forEach(function (v) { if (by[v] > 1) list.push(v); });
+        if (list.length > 1) push({ col: c.name, kind: 'oneof', list: list });
+      }
+      if (idLike && distinct >= vals.length * 0.9) push({ col: c.name, kind: 'unique' });
+      if (vals.length >= n * 0.95 && (idLike || j < 4 || spec.required)) push({ col: c.name, kind: 'filled' });
+    });
+    return out;
+  };
+  /* A guard in words. */
+  SE.guardText = function (g) {
+    var d = g.kind === 'date', say = function (v) { return guardSay(v, d); };
+    if (g.kind === 'oneof') return 'One of: ' + g.list.join(', ');
+    if (g.kind === 'unique') return 'Never the same twice';
+    if (g.kind === 'filled') return 'Never empty';
+    if (g.kind === 'length') return 'At most ' + g.max + ' characters';
+    return (d ? 'A date' : g.kind === 'whole' ? 'A whole number' : 'A number') + (g.min != null && g.max != null ? ' between ' + say(g.min) + ' and ' + say(g.max) : g.min != null ? ', ' + say(g.min) + (d ? ' or later' : ' or more') : g.max != null ? ', ' + say(g.max) + (d ? ' or earlier' : ' or less') : '');
+  };
+
+  /* ------------------------------------------------------------------------------------------ health */
+  /* Every formula cell with its value: fn(sheet, r, c, formula, value, table column or null). */
+  SE.eachFormula = function (wb, fn) {
+    wb.recalc();
+    wb.bp.sheets.forEach(function (s) {
+      if (s.locked) return;
+      var cells = wb.state.sheets[s.name].cells;
+      Object.keys(cells).forEach(function (a) { if (!cells[a].f) return; var p = parseA1(a); fn(s.name, p.r, p.c, cells[a].f, wb.value(s.name, p.r, p.c), null); });
+      wb.tablesOn(s.name).forEach(function (t) {
+        for (var r = t._d1; r <= t._r2; r++) for (var c = t._c1; c <= t._c2; c++) { var x = wb.cellAt(s.name, r, c); if (x && x.f) fn(s.name, r, c, x.f, wb.value(s.name, r, c), { t: t, j: c - t._c1, id: x.row && x.row.id }); }
+      });
+    });
+  };
+  /* Formulas that show an error now, one per place: {key: {sheet, a, col, row, code}}. A key follows its row, not its address. */
+  SE.formulaErrors = function (wb) {
+    var out = {};
+    SE.eachFormula(wb, function (sheet, r, c, f, v, tc) {
+      if (!isErr(v) || v === LOCKED) return;
+      out[tc && tc.id ? tc.t.name + '|' + tc.id + '|' + tc.j : sheet + '!' + addr(r, c)] = { sheet: sheet, a: addr(r, c), code: v.code, f: f, table: tc && tc.t.name, col: tc && tc.t.columns[tc.j].name, row: tc && tc.id };
+    });
+    return out;
+  };
+  /* What stops working for someone who can't see these sheets: formulas and dropdowns on the sheets they do see. */
+  SE.withoutSheets = function (bp, state, closed) {
+    var no = {}, out = [];
+    closed.forEach(function (n) { no[n] = 1; });
+    var bp2 = Object.assign({}, bp, { sheets: bp.sheets.map(function (s) { return no[s.name] ? Object.assign({}, s, { locked: true }) : s; }), tables: (bp.tables || []).map(function (t) { return Object.assign({}, t); }) });
+    var wb = new WB(bp2, state), seen = {};
+    SE.eachFormula(wb, function (sheet, r, c, f, v, tc) {
+      if (v !== LOCKED) return;
+      var k = tc ? tc.t.name + ' \u203a ' + tc.t.columns[tc.j].name : sheet + '!' + addr(r, c);
+      if (!seen[k]) { seen[k] = 1; out.push({ kind: 'formula', place: k, f: f }); }
+    });
+    bp2.sheets.forEach(function (s) {
+      if (s.locked) return;
+      (s.validations || []).forEach(function (v) {
+        if (v.type !== 'list' || /^"/.test(v.f1 || '')) return;
+        var a = parseArea(v.sqref[0]), o = a && wb.listOptions({ rule: v, origin: a }, s.name, a.r1, a.c1);
+        if (o && o.locked) out.push({ kind: 'list', place: s.name + '!' + v.sqref[0], f: v.f1 });
+      });
+    });
+    return out;
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = SE;

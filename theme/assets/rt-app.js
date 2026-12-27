@@ -11,6 +11,12 @@
   var KEY = 'ss.' + (APP.appId || 'app');
   var SCREENS = (APP.screens || []).filter(function (s) { return !s.hidden; });
   var wb, machine, store, current = null, ui = {}, selection = null, people = 0, here = [], openRec = '', recHook = null, status = MODE, queueSize = 0;
+  /* Who this is and what they may do (People and access; levels = null: everything), and what the app is set to. The server
+     decides: this only keeps buttons away that wouldn't work. Levels: 0 no access, 1 look, 2 change after approval, 3 change, 4 approve too. */
+  var ME = { on: false, name: '', owner: false, role: '', levels: null, closed: [] }, CONF = { guards: APP.guards || [], forms: {}, sig: '' }, waitN = 0, excelSay = '';
+  function ro(sheet) { return !!(APP.readOnly || (ME.levels && !ME.owner && (ME.levels[sheet] || 0) < 2)); }
+  function myName() { return ME.on ? ME.name : store_get('who', '') || ''; }
+  function guardsOn() { return CONF.guards.filter(function (g) { return g.mode === 'warn' || g.mode === 'stop'; }); }
 
   /* ------------------------------------------------------------------------------------ helpers */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -92,7 +98,7 @@
   function fmtFor(col, cellFmt) { return cellFmt || (col && col.fmt) || (col && DEFAULT_FMT[col.type]) || null; }
   function show(v, fmt, type) {
     if (v == null || v === '') return '';
-    if (SE.isErr(v)) return v.code;
+    if (SE.isErr(v)) return v === SE.LOCKED ? '(no access)' : v.code;
     if (typeof v === 'boolean') return v ? 'Yes' : 'No';
     if (type === 'bool' && typeof v === 'number') return v ? 'Yes' : 'No';
     return SE.formatValue(v, fmt);
@@ -115,7 +121,7 @@
   }
   function optionsFor(t, j, col, r) {
     var v = colValidation(t, j), c = t._c1 + j;
-    if (v && v.rule.type === 'list') return wb.listOptions(v, t.sheet, r || Math.max(t._d1, v.origin.r1), c).map(SE.toStr);
+    if (v && v.rule.type === 'list') { var lo = wb.listOptions(v, t.sheet, r || Math.max(t._d1, v.origin.r1), c); return lo.locked ? null : lo.map(SE.toStr); }
     if (col.type === 'choice') {
       var seen = {}, out = [];
       wb.rows(t).forEach(function (row, i) { var x = wb.value(t.sheet, t._d1 + i, c); if (x != null && x !== '') { var k = SE.toStr(x); if (!seen[k.toLowerCase()]) { seen[k.toLowerCase()] = 1; out.push(k); } } });
@@ -193,7 +199,7 @@
     });
   };
   ServerStore.prototype.keep = function () {
-    var all = this.parked.concat(this.queue).map(function (b) { return { id: b.id, ops: b.ops, parked: b.conflicts ? 1 : 0 }; }), k = 'queue.' + this.tab;
+    var all = this.parked.concat(this.queue).map(function (b) { return { id: b.id, ops: b.ops, parked: b.conflicts || b.guards ? 1 : 0, who: b.who, macro: b.macro, undo: b.undo, sure: b.sure }; }), k = 'queue.' + this.tab;
     queueSize = this.queue.length;
     if (!all.length) { try { localStorage.removeItem(KEY + '.' + k); this.adopted.forEach(function (x) { localStorage.removeItem(x); }); } catch (e) {} this.adopted = []; this.unsafe = false; return; }
     this.unsafe = !store_set(k, all);
@@ -204,8 +210,14 @@
       self.take(r); self.noticeSeen = r.notice ? r.notice.rev : 0;
       // changes that were still waiting when this page (or another tab) was closed
       try {
-        for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(KEY + '.queue.') === 0) self.adopted.push(k); }
-        self.adopted.forEach(function (x) { (JSON.parse(localStorage.getItem(x)) || []).forEach(function (b) { if (b && b.id && b.ops && !self.queue.some(function (q) { return q.id === b.id; })) self.queue.push({ id: b.id, ops: b.ops }); }); });
+        var mine = [], me = ME.on ? ME.name : '';
+        for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(KEY + '.queue.') === 0) mine.push(k); }
+        mine.forEach(function (x) {
+          var all = JSON.parse(localStorage.getItem(x)) || [];
+          if (all.some(function (b) { return b && b.who && b.who !== me; })) return;  // someone else's, on a shared device: they wait until that person signs in
+          self.adopted.push(x);
+          all.forEach(function (b) { if (b && b.id && b.ops && !self.queue.some(function (q) { return q.id === b.id; })) self.queue.push({ id: b.id, ops: b.ops, who: b.who, macro: b.macro, undo: b.undo, sure: b.sure }); });
+        });
       } catch (e) { console.warn(e); }
       self.keep();
       return r;
@@ -215,7 +227,16 @@
     this.rev = r.rev; this.epoch = r.epoch || this.epoch;
     if (r.here) { here = r.here.filter(function (p) { return p.id !== store.tab; }); people = r.here.length; }
     problem = r.problem || (r.problem === '' ? '' : problem);
+    if (r.conf) setConf(r.conf);
+    if (r.wait != null) { waitN = r.wait; excelSay = r.excel || ''; }
   };
+  /* What this person may do and what the app is set to. When their access changed, the page is fetched again. */
+  function setConf(c) {
+    var me = JSON.stringify(c.me), first = !CONF.sig;
+    if (!first && me !== JSON.stringify(ME)) { location.reload(); return; }
+    ME = c.me; CONF = { guards: c.guards || [], forms: c.forms || {}, sig: c.sig };
+    if (ME.on) host.user = ME.name;
+  }
   ServerStore.prototype.start = function () {
     var self = this;
     var tick = function () { self.timer = setTimeout(function () { self.poll().then(tick, tick); }, document.hidden ? 12000 : 2500); };
@@ -227,8 +248,8 @@
   ServerStore.prototype.poll = function () {
     var self = this;
     if (this.queue.length) return this.flush();
-    var s = current === 'activity' ? 'Activity' : current === 'backups' ? 'Backups' : current ? current.label : '';
-    return this.api('api/state?since=' + this.rev + '&epoch=' + encodeURIComponent(this.epoch) + '&s=' + encodeURIComponent(s) + '&r=' + encodeURIComponent(openRec)).then(function (r) {
+    var s = typeof current === 'string' ? pageName(current) : current ? current.label : '';
+    return this.api('api/state?conf=' + CONF.sig + '&since=' + this.rev + '&epoch=' + encodeURIComponent(this.epoch) + '&s=' + encodeURIComponent(s) + '&r=' + encodeURIComponent(openRec)).then(function (r) {
       setStatus('server');
       var same = !r.epoch || r.epoch === self.epoch;
       if (same && r.rev < self.rev) return;  // an answer from before our own last save
@@ -236,14 +257,18 @@
       if (news && macros) { here = r.here || []; paintHere(); return; }  // a macro is running (or asking something): the news waits, so the macro doesn't lose its own changes
       self.take(r);
       if (news && self.onRemote) self.onRemote(r.state);
-      if (r.notice && r.notice.rev > self.noticeSeen) { if (r.notice.who !== (store_get('who', '') || 'Someone')) toast(r.notice.who + ' ' + r.notice.text + '.'); self.noticeSeen = r.notice.rev; }
+      if (r.notice && r.notice.rev > self.noticeSeen) { if (r.notice.who !== (myName() || 'Someone')) toast(r.notice.who + ' ' + r.notice.text + '.'); self.noticeSeen = r.notice.rev; }
       updateFoot(); paintHere(); if (recHook) recHook();
     }, function (e) { if (e.pin) location.reload(); here = []; setStatus('off'); });
   };
-  /* Resolves to {} when the server has it, {offline: true} when it waits, {conflict: true} when the person has to choose. */
-  ServerStore.prototype.send = function (ops) {
+  function sheetOfOp(op) { var t = op.tb && wb.tableByName(op.tb); return t ? t.sheet : op.s; }
+  /* Resolves to {} when the server has it, {offline: true} when it waits, {conflict: true} when the person has to choose
+     (or the change waits for approval). opt: macro = its name, undo = the line of the history, sure = warnings were accepted. */
+  ServerStore.prototype.send = function (ops, opt) {
     if (!ops || !ops.length || APP.readOnly) return Promise.resolve({});
-    var self = this, b = { id: this.tab.slice(0, 8) + '-' + Date.now().toString(36) + '-' + rnd(), ops: clone(ops) };
+    if (ME.levels && ops.every(function (op) { return ro(sheetOfOp(op)); })) return Promise.resolve({});  // trying values on a sheet they may only look at
+    opt = opt || {};
+    var self = this, b = { id: this.tab.slice(0, 8) + '-' + Date.now().toString(36) + '-' + rnd(), ops: clone(ops), who: ME.on ? ME.name : undefined, macro: opt.macro, undo: opt.undo, sure: opt.sure };
     this.queue.push(b); this.keep();
     if (this.unsafe && !this.told) { this.told = true; toast('This browser can\'t keep waiting changes. Leave the page open until it says Live.', 'bad'); }
     return new Promise(function (resolve) { b.done = resolve; self.flush(); });
@@ -260,16 +285,18 @@
   ServerStore.prototype.step = function () {
     var self = this, b = this.queue[0];
     if (!b) return Promise.resolve();
-    return this.api('api/ops', { base: this.rev, batch: b.id, ops: b.ops }).then(function (r) {
+    return this.api('api/ops', { base: this.rev, batch: b.id, ops: b.ops, macro: b.macro, undo: b.undo, sure: b.sure }).then(function (r) {
       self.queue.shift();
       self.rev = r.rev; self.epoch = r.epoch || self.epoch;
       setStatus('server');
       var clash = r.conflicts && r.conflicts.length;
       if (clash) { b.conflicts = r.conflicts; self.absorb(b); self.parked.push(b); }
+      if (r.guards) { clash = true; b.guards = r.guards; self.follow(b); self.parked.push(b); }
       self.keep();
       if (r.state && self.onRemote) self.onRemote(r.state);
       (r.renumbered || []).forEach(function (x) { toast('Number ' + x.from + ' was just taken by someone else, so yours is ' + x.to + '.'); });
-      if (b.done) b.done(clash ? { conflict: true } : {});
+      if (r.pending) { toast('Sent for approval. It shows here for everyone once someone approves it.', 'good'); waitN++; }
+      if (b.done) b.done(clash ? { conflict: true } : r.pending ? { conflict: true, pending: true } : {});
       if (clash) askConflicts();
       updateFoot();
       return self.step();
@@ -300,6 +327,13 @@
         return false;
       });
     });
+    this.queue = this.queue.filter(function (q) { if (!q.ops.length && q.done) q.done({ conflict: true }); return q.ops.length; });
+  };
+  /* Later waiting changes to rows that weren't taken go with them. */
+  ServerStore.prototype.follow = function (b) {
+    var fresh = {};
+    b.ops.forEach(function (o) { if (o.t === 'radd') fresh[o.tb + '|' + o.id] = 1; });
+    this.queue.forEach(function (q) { q.ops = q.ops.filter(function (o) { if (!o.id || !fresh[o.tb + '|' + o.id]) return true; b.ops.push(o); return false; }); });
     this.queue = this.queue.filter(function (q) { if (!q.ops.length && q.done) q.done({ conflict: true }); return q.ops.length; });
   };
   ServerStore.prototype.reset = function () { return Promise.reject(new Error('Reset the data on the server computer: python server.py --reset')); };
@@ -356,13 +390,14 @@
     var b = !asking && store.parked && store.parked[0];
     if (!b) return;
     asking = true;
+    if (b.guards) { askGuards(b); return; }
     var finish = function (ops, fire) {
       store.parked.shift(); store.keep(); asking = false;
       ops = ops.filter(Boolean);
       if (ops.length) {
         wb.apply(clone(ops));
-        store.send(ops).then(function (r) {
-          if (r.conflict || !fire) return;
+        store.send(ops, { macro: b.macro, undo: b.undo, sure: b.sure }).then(function (r) {
+          if (r.conflict || !fire || b.undo) return;
           var bySheet = {};
           ops.forEach(function (op) {
             var p = op.t === 'cell' ? SE.parseA1(op.a) : null, sh = op.s, t = op.tb && wb.tableByName(op.tb);
@@ -412,7 +447,7 @@
         var o = b.ops[c.i] || b.ops.filter(function (x) { return opKey(x) === opKey(c); })[0];
         return '<fieldset class="clash"><legend>' + esc((many && c.tb ? (rowName(c.tb, c.id) || c.tb) + ': ' : '') + opPlace(c).label) + '</legend>' +
           '<label><input type="radio" name="k' + k + '" value="theirs"><span><small>' + esc((c.who || 'Someone') + when(c)) + '</small><b>' + esc(opShow(c, c.now)) + '</b></span></label>' +
-          '<label><input type="radio" name="k' + k + '" value="mine"><span><small>You, just now</small><b>' + esc(opShow(c, o)) + '</b></span></label></fieldset>';
+          '<label><input type="radio" name="k' + k + '" value="mine"><span><small>' + (b.undo ? 'With the undo' : 'You, just now') + '</small><b>' + esc(opShow(c, o)) + '</b></span></label></fieldset>';
       }).join('') + (others.length ? '<p class="small muted">Saved with it: ' + esc(others.slice(0, 6).map(function (o) { return (o.tb && o.id !== cs[0].id ? rowName(o.tb, o.id) + ' ' : '') + opPlace(o).label + ' ' + opShow(o, o); }).join(', ') + (others.length > 6 ? ' and ' + (others.length - 6) + ' more' : '')) + '</p>' : '') +
       '<div class="foot">' + (cs.length > 1 ? '<button class="btn left" data-all="theirs">All of ' + esc(who) + '\'s</button><button class="btn" data-all="mine">All of mine</button>' : '') + '<button class="btn primary" data-done disabled>Save this choice</button></div>', { noClose: true, wide: cs.length > 1 });
     var done = m.el.querySelector('[data-done]');
@@ -430,6 +465,28 @@
     });
   }
 
+  /* Values an input guard doesn't want: everything of that step waits here until the person decides. */
+  function askGuards(b) {
+    var gs = b.guards, stop = gs.some(function (g) { return g.mode === 'stop'; }), bad = {}, fresh = {};
+    b.ops.forEach(function (o) { if (o.t === 'radd') fresh[o.id] = 1; });
+    gs.forEach(function (g) { if (g.mode === 'stop' || !stop) bad[fresh[g.id] ? g.tb + '|' + g.id : g.tb + '|' + g.id + '|' + g.ci] = 1; });
+    var rest = b.ops.filter(function (o) { return !bad[o.tb + '|' + o.id] && !bad[o.tb + '|' + o.id + '|' + o.ci]; });
+    var m = modal('<h2 tabindex="-1" autofocus>' + (stop ? 'Not saved: ' : 'Is this right? ') + plural(gs.length, 'value') + (gs.length === 1 ? ' doesn\'t' : ' don\'t') + ' fit</h2>' + (b.macro ? '<p class="muted">Written by the macro ' + esc(b.macro) + '.</p>' : '') + '<div class="mine-list">' +
+      gs.slice(0, 12).map(function (g) { return '<div><b>' + esc(g.col) + '</b>: ' + esc(g.value || '(empty)') + ' <span class="muted">' + esc(g.row || '') + '</span><br>' + esc(g.message) + '</div>'; }).join('') + (gs.length > 12 ? '<div>and ' + (gs.length - 12) + ' more</div>' : '') + '</div>' +
+      '<p class="muted">' + (b.ops.length > 1 ? 'This step had ' + plural(b.ops.length, 'change') + '. ' : '') + 'None of it is saved yet.</p>' +
+      '<div class="foot"><button class="btn" data-drop>Don\'t save</button>' + (stop && rest.length && !b.macro ? '<button class="btn primary" data-rest>Save the rest</button>' : '') + (stop ? '' : '<button class="btn primary" data-sure>Save it anyway</button>') + '</div>', { noClose: true });
+    var over = function (ops, sure) {
+      m.close(); store.parked.shift(); store.keep(); asking = false;
+      if (ops.length) { wb.apply(clone(ops)); store.send(ops, { macro: b.macro, sure: sure || b.sure }).then(function (r) { if (!r.conflict) toast('Saved', 'good'); renderScreen(); }); }
+      renderScreen(); askConflicts();
+    };
+    m.el.addEventListener('click', function (e) {
+      if (e.target.closest('[data-drop]')) over([]);
+      if (e.target.closest('[data-rest]')) over(rest);
+      if (e.target.closest('[data-sure]')) over(b.ops, true);
+    });
+  }
+
   /* ------------------------------------------------------------------------------------ who is here */
   function dotOf(p) { return '<span class="face" style="--c:' + TAGS[hash(p.name || p.id) % TAGS.length] + '" title="' + esc((p.name || 'Someone') + (p.s ? ' · ' + p.s : '')) + '">' + esc(initials(p.name || '?')) + '</span>'; }
   function paintHere() {
@@ -444,9 +501,9 @@
     });
   }
   function hereMenu() {
-    modal('<h2>Here now</h2><div class="here-list"><div>' + dotOf({ id: 'me', name: store_get('who', '') || 'You' }) + '<b>' + esc(store_get('who', '') || 'You') + '</b><span class="muted">you</span></div>' +
+    modal('<h2>Here now</h2><div class="here-list"><div>' + dotOf({ id: 'me', name: myName() || 'You' }) + '<b>' + esc(myName() || 'You') + '</b><span class="muted">you</span></div>' +
       here.map(function (p) { return '<div>' + dotOf(p) + '<b>' + esc(p.name || 'Someone') + '</b><span class="muted">' + esc(p.s || '') + (p.r ? ', a record open' : '') + '</span></div>'; }).join('') + '</div>' +
-      (here.length ? '' : '<p class="muted">Nobody else has the app open right now.</p>') + '<div class="foot"><button class="btn" data-who data-close>Change my name</button><button class="btn primary" data-close>Close</button></div>');
+      (here.length ? '' : '<p class="muted">Nobody else has the app open right now.</p>') + '<div class="foot">' + (ME.on ? '' : '<button class="btn" data-who data-close>Change my name</button>') + '<button class="btn primary" data-close>Close</button></div>');
   }
 
   function setStatus(s) { if (status !== s) { status = s; updateFoot(); } if (s === 'server' && store) store.fullTold = false; }
@@ -483,9 +540,10 @@
     selection: function () { return selection; }
   };
 
-  function applyResult(res, quiet) {
+  function applyResult(res, quiet, name) {
     if (!res) return Promise.resolve();
-    var p = res.ops && res.ops.length ? store.send(res.ops) : Promise.resolve();
+    var p = res.ops && res.ops.length ? store.send(res.ops, { macro: name || 'a macro' }) : Promise.resolve();
+    if (res.noAccess && quiet) { toast(res.error, 'bad'); renderScreen(); return p; }
     if (res.activate) { var sc = SCREENS.filter(function (s) { return s.sheet === res.activate; })[0]; if (sc && sc !== current) go(sc.id); }
     if (!res.ok && res.error) {
       modal('<h2>The macro stopped</h2><div class="msg bad">' + icon('stop') + '<div><b>' + esc(res.error) + '</b>' +
@@ -497,23 +555,37 @@
   }
   var macros = 0;
   /* While a macro runs, other people's changes wait; what it wrote is compared by the server like any other change. */
-  function during(p) { macros++; var end = function () { macros--; }; p.then(end, end); return p; }
+  function during(run) {
+    var snap = wb.anyLocked || (MODE !== 'server' && guardsOn().length) ? clone(wb.state) : null;
+    macros++; wb._hit = false;
+    var end = function () { macros--; }, p = run();
+    p.then(end, end);
+    if (!snap) return p;
+    return p.then(function (res) {
+      if (!res) return res;
+      var stop = function (why) { wb.state = snap; wb.index(); return { ok: false, noAccess: true, ops: [], error: why }; };
+      if (wb._hit) return stop('This macro needs a sheet you don\'t have access to, so it changed nothing.');
+      var bad = MODE === 'server' ? [] : SE.guardCheck(wb, guardsOn(), res.ops || []).filter(function (g) { return g.mode === 'stop'; });
+      return bad.length ? stop('An input guard stopped it, so nothing was changed. ' + bad[0].col + ': ' + bad[0].message) : res;
+    });
+  }
   /* The newest data first, so a macro doesn't work on what was true some seconds ago. Never waits long for a weak network. */
   function newest() {
     if (MODE !== 'server' || status === 'off' || !store.poll) return Promise.resolve();
     return Promise.race([store.poll(), new Promise(function (ok) { setTimeout(ok, 1500); })]);
   }
   function runMacro(name, label, btn) {
-    var p = newest().then(function () { return during(machine.run(name, { sheet: current && current.sheet, caller: label || name })); }).then(function (res) { return applyResult(res); });
+    var p = newest().then(function () { return during(function () { return machine.run(name, { sheet: current && current.sheet, caller: label || name }); }); }).then(function (res) { return applyResult(res, false, label || name); });
     return busy(btn, p);
   }
+  function fire(event, sheet, rng) { return during(function () { return machine.fire(event, sheet, rng); }).then(function (r) { return applyResult(r, true, event); }); }
   /* After someone edits cells: the sheet's Worksheet_Change (once per cell), then Workbook_SheetChange. */
   function fireChange(sheet, cells) {
     if (APP.events === false || !machine) return Promise.resolve();
     var chain = Promise.resolve();
     cells.forEach(function (c) {
-      chain = chain.then(function () { return during(machine.fire('Worksheet_Change', sheet, { sheet: sheet, r1: c.r, c1: c.c, r2: c.r, c2: c.c })); }).then(function (r) { return applyResult(r, true); })
-        .then(function () { return during(machine.fire('Workbook_SheetChange', sheet, { sheet: sheet, r1: c.r, c1: c.c, r2: c.r, c2: c.c })); }).then(function (r) { return applyResult(r, true); });
+      chain = chain.then(function () { return fire('Worksheet_Change', sheet, { sheet: sheet, r1: c.r, c1: c.c, r2: c.r, c2: c.c }); })
+        .then(function () { return fire('Workbook_SheetChange', sheet, { sheet: sheet, r1: c.r, c1: c.c, r2: c.r, c2: c.c }); });
     });
     return chain;
   }
@@ -525,7 +597,10 @@
     return SCREENS.map(function (s) {
       var n = s.kind === 'table' && wb.tableByName(s.table) ? wb.rows(wb.tableByName(s.table)).length : '';
       return '<a href="#' + encodeURIComponent(s.id) + '" class="' + (s === active ? 'on' : '') + '">' + icon(s.icon) + '<span>' + esc(s.label) + '</span>' + (n !== '' ? '<span class="count">' + n + '</span>' : '') + '</a>';
-    }).join('') + (MODE === 'server' ? '<a href="#activity" class="' + (active === 'activity' ? 'on' : '') + '">' + icon('clock') + '<span>Activity</span></a><a href="#backups" class="' + (active === 'backups' ? 'on' : '') + '">' + icon('copies') + '<span>Backups</span></a>' : '');
+    }).join('') + (MODE === 'server' ? (waitN || active === 'waiting' ? navPage('waiting', 'check', active, waitN || '') : '') + navPage('activity', 'clock', active) + navPage('backups', 'copies', active) + navPage('tools', 'sliders', active, excelSay ? '!' : '') : '');
+  }
+  function navPage(id, ic, active, n) {
+    return '<a href="#' + id + '" class="' + (active === id || (id === 'tools' && TOOLS[active]) ? 'on' : '') + '">' + icon(ic) + '<span>' + pageName(id) + '</span>' + (n ? '<span class="count tl-n">' + n + '</span>' : '') + '</a>';
   }
   function statusPill() {
     if (status === 'preview') return '<span class="pill preview"><span class="dot"></span>Preview</span>';
@@ -540,7 +615,7 @@
       (allActions().length ? '<button class="linkbtn" data-macros>' + icon('bolt') + 'Macros</button>' : '') +
       '<button class="linkbtn" data-export>' + icon('down') + 'Export</button>' +
       '<button class="linkbtn" data-theme>' + icon('moon') + 'Light / dark</button>' +
-      (MODE === 'server' ? '<button class="linkbtn" data-who>' + icon('user') + esc(store_get('who', '') || 'Set your name') + '</button>' : '') +
+      (MODE === 'server' ? '<button class="linkbtn" data-who>' + icon('user') + esc(myName() || 'Set your name') + '</button>' : '') +
       '<button class="linkbtn" data-about>' + icon('info') + 'About this app</button>';
   }
   function updateFoot() { var f = root && root.querySelector('.side-foot'); if (f) f.innerHTML = foot(); var p = root && root.querySelector('[data-toppill]'); if (p) p.innerHTML = statusPill(); }
@@ -562,7 +637,7 @@
     var acts = (APP.actions || []).slice(), seen = {};
     acts.forEach(function (a) { seen[a.macro.toLowerCase()] = 1; });
     (APP.extraMacros || []).forEach(function (n) { if (!seen[n.toLowerCase()]) acts.push({ macro: n, label: n.replace(/_/g, ' '), sheet: null }); });
-    return acts.filter(function (a) { return !a.hidden; });
+    return acts.filter(function (a) { return !a.hidden && !(ME.levels && a.sheet && ro(a.sheet)); });
   }
 
   /* ------------------------------------------------------------------------------------ routing */
@@ -570,12 +645,13 @@
   function route() {
     var h = decodeURIComponent((location.hash || '').slice(1));
     var prev = current;
-    if ((h === 'activity' || h === 'backups') && MODE === 'server') current = h;
+    if ((PAGES[h] || TOOLS[h]) && MODE === 'server') current = h;
+    else if (h.slice(0, 4) === 'add/' && SCREENS.some(function (s) { return s.id === h.slice(4) && s.kind === 'table'; })) current = 'add/' + h.slice(4);
     else current = SCREENS.filter(function (s) { return s.id === h; })[0] || SCREENS[0] || null;
-    if (prev !== current) { selection = null; window.scrollTo(0, 0); }
+    if (prev !== current) { selection = null; window.scrollTo(0, 0); var v0 = root.querySelector('[data-view]'); if (v0) { v0.innerHTML = ''; v0.ssPage = ''; v0.ssRefresh = v0.ssReloadLog = null; } }
     renderNav();
     renderScreen();
-    if (prev !== current && current && current.sheet && machine) machine.fire('Worksheet_Activate', current.sheet).then(function (r) { if (r) applyResult(r, true); });
+    if (prev !== current && current && current.sheet && machine) fire('Worksheet_Activate', current.sheet);
   }
   function renderScreen() {
     var view = root.querySelector('[data-view]');
@@ -584,6 +660,14 @@
     if (!current) { view.innerHTML = '<div class="empty">' + icon('table') + '<h3>No screens</h3><p>This workbook has nothing to show yet.</p></div>'; return; }
     if (current === 'activity') { activity(view); return; }
     if (current === 'backups') { backups(view); return; }
+    if (typeof current === 'string') {  // these pages hold forms: a change by someone else refreshes what they show, not what is being typed
+      if (view.ssPage === current) { if (view.ssRefresh) view.ssRefresh(); return; }
+      view.ssPage = current; view.ssRefresh = null;
+      document.title = pageName(current) + ' · ' + APP.title;
+      if (current.slice(0, 4) === 'add/') addPage(view, SCREENS.filter(function (s) { return s.id === current.slice(4); })[0]); else TOOLS[current](view);
+      return;
+    }
+    var hit = wb._hit;  // drawing a screen while a macro asks something doesn't count as the macro reading a closed sheet
     document.title = current.label + ' · ' + APP.title;
     try {
       if (current.kind === 'table') tableScreen(view, current);
@@ -594,12 +678,13 @@
       view.innerHTML = '<div class="empty">' + icon('warn') + '<h3>This screen couldn\'t be drawn</h3><p>' + esc(e.message) + '</p></div>';
     }
     var tw = view.querySelector('.tablewrap'); if (tw && keep) { tw.scrollLeft = sx; tw.scrollTop = sy; }
+    wb._hit = hit;
     var nav = root.querySelector('.nav'); if (nav) nav.innerHTML = navItems(current);
     paintHere();
   }
   function macroButtons(sheet) {
     return allActions().filter(function (a) { return a.sheet === sheet; }).map(function (a) {
-      return '<button class="btn macro" data-macro="' + esc(a.macro) + '" data-label="' + esc(a.label) + '">' + icon('bolt') + esc(a.label) + '</button>';
+      return '<button class="btn macro" data-macro="' + esc(a.macro) + '" data-label="' + esc(a.label) + '" title="' + esc((APP.notes || {})[a.macro.toLowerCase()] || '') + '">' + icon('bolt') + esc(a.label) + '</button>';
     }).join('');
   }
   function head(sc, sub, extra) {
@@ -637,7 +722,7 @@
     st.max = st.max || PART;
     var total = rows.length, page = list.length <= st.max ? list : st.tail ? list.slice(-st.max) : list.slice(0, st.max);
     var addLabel = 'Add ' + singular(sc.label).toLowerCase();
-    var html = head(sc, total + ' ' + (total === 1 ? 'row' : 'rows') + (list.length !== total ? ' · showing ' + list.length : ''), (APP.readOnly ? '' : '<button class="btn" data-paste title="Copy rows in Excel and paste them here">' + icon('paste') + 'Paste rows</button><button class="btn primary" data-new>' + icon('plus') + esc(addLabel) + '</button>'));
+    var html = head(sc, total + ' ' + (total === 1 ? 'row' : 'rows') + (list.length !== total ? ' · showing ' + list.length : ''), (ro(t.sheet) ? '' : '<button class="btn" data-paste title="Copy rows in Excel and paste them here">' + icon('paste') + 'Paste rows</button><button class="btn primary" data-new>' + icon('plus') + esc(addLabel) + '</button>'));
     html += '<div class="toolbar"><label class="search">' + icon('search') + '<input type="search" data-q placeholder="Search ' + esc(sc.label.toLowerCase()) + '" value="' + esc(st.q) + '" aria-label="Search"></label>';
     if (statusCol && Object.keys(counts).length > 1 && Object.keys(counts).length <= 12) {
       html += '<div class="chips"><button class="chip ' + (!st.status ? 'on' : '') + '" data-status="">All<b>' + total + '</b></button>' + Object.keys(counts).map(function (k) {
@@ -760,8 +845,8 @@
     }).join('');
     var hist = !isNew && MODE === 'server' ? '<details class="hist" data-hist><summary>' + icon('clock') + 'History <span class="faint small">who changed what</span></summary><div class="hist-list"><p class="small muted">Loading…</p></div></details>' : '';
     var m = modal('<h2>' + esc(isNew ? 'New ' + singular(sc.label).toLowerCase() : titleVal || singular(sc.label)) + '</h2><div class="rec-here" aria-live="polite"></div><form data-rec novalidate><div class="fields2">' + fields + '</div>' + hist +
-      '<div class="foot">' + (!isNew && !APP.readOnly ? '<button type="button" class="btn danger left" data-del>' + icon('trash') + 'Delete</button>' : '') +
-      '<button type="button" class="btn" data-close>Cancel</button>' + (APP.readOnly ? '' : '<button class="btn primary">' + (isNew ? 'Add' : 'Save') + '</button>') + '</div></form>', { wide: true, onclose: function () { openRec = ''; recHook = null; renderScreen(); } });
+      '<div class="foot">' + (!isNew && !ro(t.sheet) ? '<button type="button" class="btn danger left" data-del>' + icon('trash') + 'Delete</button>' : '') +
+      '<button type="button" class="btn" data-close>Cancel</button>' + (ro(t.sheet) ? '' : '<button class="btn primary">' + (isNew ? 'Add' : 'Save') + '</button>') + '</div></form>', { wide: true, onclose: function () { openRec = ''; recHook = null; renderScreen(); } });
     var form = m.el.querySelector('form'), hereEl = m.el.querySelector('.rec-here');
     var read = function (c) { return JSON.stringify(readEditor(form, c)); };
     cols.forEach(function (c) { start[c.j] = read(c); });
@@ -791,6 +876,7 @@
     if (histEl) histEl.addEventListener('toggle', function () {
       if (!histEl.open || histEl.getAttribute('data-loaded')) return;
       histEl.setAttribute('data-loaded', '1');
+      histEl.ssAgain = function () { histEl.removeAttribute('data-loaded'); histEl.open = false; histEl.open = true; };
       var list = histEl.querySelector('.hist-list');
       store.api('api/log?limit=60&tb=' + encodeURIComponent(t.name) + '&id=' + encodeURIComponent(rowId)).then(function (d) {
         var items = d.items || [];
@@ -851,10 +937,14 @@
         if (!res.ok) (res.warn ? warnings : problems).push([c, res]);
         else if (c.required && (v == null || v === '')) problems.push([c, { message: 'Please fill this in.' }]);
       });
+      SE.guardCheck(wb, guardsOn(), ops).forEach(function (g) {
+        var c = cols.filter(function (x) { return x.j === g.ci; })[0] || { j: g.ci, name: g.col };
+        (g.mode === 'warn' ? warnings : problems).push([c, { message: g.message }]);
+      });
       var finish = function () {
         var rowNow = wb.rows(t)[rr - t._d1];
         if (isNew && ui[sc.id]) ui[sc.id].tail = true;  // in a long list the new row is at the end: show that end
-        var sent = store.send(ops);
+        var sent = store.send(ops, { sure: warnings.length > 0 });
         m.close();
         if (rowNow) selection = { sheet: t.sheet, r1: rr, c1: t._c1, r2: rr, c2: t._c2, id: rowNow.id };
         sent.then(function (r) {
@@ -869,6 +959,7 @@
         wb.state = snap; wb.index();
         problems.forEach(function (p) {
           var f = form.querySelector('[data-f="' + p[0].j + '"]');
+          if (!f) toast((p[0].label || p[0].name) + ': ' + p[1].message, 'bad');
           if (f) { f.classList.add('bad'); var er = f.querySelector('.err'); er.textContent = p[1].message; er.hidden = false; }
         });
         var first = form.querySelector('.field.bad input, .field.bad select, .field.bad textarea'); if (first) first.focus();
@@ -937,7 +1028,7 @@
   }
   function pasteRows(sc) {
     var t = wb.tableByName(sc.table);
-    if (!t || APP.readOnly) return;
+    if (!t || ro(t.sheet)) return;
     var cols = colSpecs(sc, t).filter(function (c) { return c.type !== 'formula' && !(t.columns[c.j] || {}).calc; });
     var sample = cols.filter(function (c) { return !c.hidden; }).slice(0, 4).map(function (c) { return c.label || c.name; }).join('    ');
     var m = modal('<h2>Paste rows into ' + esc(sc.label) + '</h2>' +
@@ -983,11 +1074,27 @@
         (keys[k] ? dup : fresh).push(values);
         keys[k] = 1;
       });
-      plan = { fresh: fresh, dup: dup };
+      var stops = guardsOn().filter(function (g) { return g.tb === t.name; }), refused = [], warned = 0, uni = {};
+      var fits = function (values) {
+        var why = '';
+        stops.forEach(function (g) {
+          var j = wb.colIndex(t, g.col), c = values[j] == null ? null : SE.cellFromInput(values[j]);
+          if (g.kind === 'unique' && !uni[g.id]) { uni[g.id] = {}; wb.rows(t).forEach(function (r) { var x = r.c[j]; if (x && x.v != null) uni[g.id][SE.guardKey(x.v)] = 1; }); }
+          var m = SE.guardProblem(g, c, uni[g.id]);
+          if (g.kind === 'unique' && !m && c && c.v != null) uni[g.id][SE.guardKey(c.v)] = 1;
+          if (m && g.mode === 'stop') why = why || g.col + ' ' + (c && c.v != null ? show(c.v, null) : '(empty)') + ': ' + m; else if (m) warned++;
+        });
+        if (why) refused.push(why);
+        return !why;
+      };
+      if (stops.length) { fresh = fresh.filter(fits); dup = dup.filter(function (v) { return fits(v); }); }
+      plan = { fresh: fresh, dup: dup, warned: warned };
       var html = '<p class="paste-count"><b>' + fresh.length + '</b> new ' + (fresh.length === 1 ? 'row' : 'rows') + (dup.length ? ' · <b>' + dup.length + '</b> already in the list (skipped)' : '') + '</p>';
       html += hasHead ? '<p class="small"><span class="muted">Matched:</span> ' + esc(used.map(function (c) { return c.label || c.name; }).join(', ')) + '</p>'
         : used.length ? '<p class="small muted">No heading row found, so the columns are filled in order: ' + esc(used.map(function (c) { return c.label || c.name; }).join(', ')) + '.</p>' : '';
       if (unused.length) html += '<p class="small muted">Not used (no column with that name): ' + esc(unused.slice(0, 8).join(', ')) + (unused.length > 8 ? '…' : '') + '</p>';
+      if (refused.length) html += '<div class="mine-list"><b>' + plural(refused.length, 'row') + ' left out by the input guards</b>' + refused.slice(0, 6).map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('') + (refused.length > 6 ? '<div>and ' + (refused.length - 6) + ' more</div>' : '') + '</div>';
+      if (warned) html += '<p class="small warn-text">' + plural(warned, 'value') + (warned === 1 ? ' looks' : ' look') + ' odd to an input guard. They are added as they are.</p>';
       if (tooMany) html += '<p class="small warn-text">Only the first 2000 rows are added at a time. Paste the rest afterwards.</p>';
       var show3 = fresh.slice(0, 3);
       if (show3.length && used.length) {
@@ -1007,10 +1114,10 @@
       var rows = plan.fresh.concat(dups.checked ? plan.dup : []), first = t._d1 + wb.rows(t).length, ops = [];
       rows.forEach(function (values) { ops.push(wb.addRow(t, values)); });
       var last = t._d1 + wb.rows(t).length - 1, rng = { sheet: t.sheet, r1: first, c1: t._c1, r2: last, c2: t._c2 };
-      store.send(ops).then(function () {
+      store.send(ops, { sure: true }).then(function (r) {
+        if (r && r.conflict) return;
         if (APP.events === false || !machine) return;
-        return machine.fire('Worksheet_Change', t.sheet, rng).then(function (r) { return applyResult(r, true); })
-          .then(function () { return machine.fire('Workbook_SheetChange', t.sheet, rng); }).then(function (r) { return applyResult(r, true); });
+        return fire('Worksheet_Change', t.sheet, rng).then(function () { return fire('Workbook_SheetChange', t.sheet, rng); });
       }).then(function () { renderScreen(); });
       m.close();
       renderScreen();
@@ -1032,7 +1139,7 @@
     var v = wb.validationAt(sheet, r, c), val = wb.value(sheet, r, c), fmt = wb.fmtAt(sheet, r, c);
     if (v) {
       var t = v.rule.type;
-      if (t === 'list') return { type: 'text', opts: wb.listOptions(v, sheet, r, c).map(SE.toStr), v: v };
+      if (t === 'list') { var lo = wb.listOptions(v, sheet, r, c); return lo.locked ? { type: 'text' } : { type: 'text', opts: lo.map(SE.toStr), v: v }; }
       if (t === 'whole') return { type: 'integer', v: v };
       if (t === 'decimal') return { type: fmt && SE.isPercentFmt(fmt) ? 'percent' : fmt && SE.currencyOf(fmt) ? 'money' : 'number', v: v };
       if (t === 'date') return { type: 'date', v: v };
@@ -1063,7 +1170,7 @@
       var p = SE.parseA1(it.ref), val = wb.value(s, p.r, p.c), fmt = wb.fmtAt(s, p.r, p.c), cf = wb.cfAt(s, p.r, p.c);
       return '<div class="result' + (it === lastOut && /total|net|grand|balance|result|amount due|price/i.test(it.label) ? ' big' : '') + '" style="' + cfStyle(cf) + '"><span>' + esc(it.label) + '</span><b data-out="' + it.ref + '">' + esc(show(val, fmt)) + '</b></div>';
     };
-    var html = head(sc, sc.form && sc.form.title && sc.form.title !== sc.label ? esc(sc.form.title) : '');
+    var html = head(sc, (sc.form && sc.form.title && sc.form.title !== sc.label ? esc(sc.form.title) : '') + (inputs.length && ME.levels && ro(s) ? ' You can try values here. They aren\'t saved.' : ''));
     if (!inputs.length) {
       html += '<div class="kpis">' + items.map(function (it) {
         if (it.t === 'heading') return '<div class="kpi-h">' + esc(it.text) + '</div>';
@@ -1132,7 +1239,7 @@
     var widths = s.colWidths || {};
     var html = head(sc, wb.maxRow(name) > maxR ? 'Showing the first ' + maxR + ' rows' : '');
     var sel = st.sel || { r: 1, c: 1 };
-    html += '<div class="gridbar"><span class="addr" data-addr>' + SE.addr(sel.r, sel.c) + '</span><span class="fx" data-fx></span></div>';
+    html += '<div class="gridbar"><span class="addr" data-addr>' + SE.addr(sel.r, sel.c) + '</span><span class="fx" data-fx></span>' + (MODE === 'server' ? '<button class="btn sm" data-cellhist>' + icon('clock') + 'History</button>' : '') + '</div>';
     html += '<div class="card sheetwrap"><table class="sheet"><thead><tr><th class="rh"></th>';
     for (var c = 1; c <= maxC; c++) { var w = widths[SE.colLetters(c)]; html += '<th style="' + (w === 0 ? 'display:none' : 'min-width:' + Math.round((w || 8.43) * 7 + 5) + 'px') + '">' + SE.colLetters(c) + '</th>'; }
     html += '</tr></thead><tbody>';
@@ -1171,7 +1278,7 @@
     showFx(view, sc);
   }
   function gridEdit(view, sc, start) {
-    if (APP.readOnly) return;
+    if (ro(sc.sheet)) return;
     var st = ui[sc.id], sel = st.sel; if (!sel) return;
     var td = view.querySelector('td[data-r="' + sel.r + '"][data-c="' + sel.c + '"]'); if (!td) return;
     var cell = wb.cellAt(sc.sheet, sel.r, sel.c);
@@ -1186,7 +1293,8 @@
         var f = wb.fmtAt(sc.sheet, sel.r, sel.c), v = SE.parseInput(inp.value, f);
         var res = wb.check(sc.sheet, sel.r, sel.c, v);
         if (!res.ok && !res.warn) { toast(res.message, 'bad'); renderScreen(); return; }
-        var ops = setTarget(tg, v);
+        var snap = clone(wb.state), ops = setTarget(tg, v), bad = SE.guardCheck(wb, guardsOn(), ops);
+        if (bad.length && (bad.some(function (g) { return g.mode === 'stop'; }) || MODE !== 'server')) { wb.state = snap; wb.index(); toast('Not saved. ' + bad[0].col + ': ' + bad[0].message, 'bad'); renderScreen(); return; }
         store.send(ops).then(function (r) { if (r && r.conflict) return; return fireChange(sc.sheet, [{ r: tg.r, c: tg.c }]); }).then(function () { if (!root.querySelector('table.sheet td input')) renderScreen(); });
       }
       renderScreen();
@@ -1203,7 +1311,50 @@
   /* ------------------------------------------------------------------------------------ activity */
   function logWhen(at) { return new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
   function logRow(it, text) {
-    return '<div class="row"><span class="who">' + esc(it.who || 'Someone') + '</span><span class="what">' + esc(text == null ? it.text : text) + '</span>' + (it.back && !APP.readOnly ? '<button class="btn sm" data-undelete="' + it.back + '">' + icon('back') + 'Bring back</button>' : '') + '<span class="when">' + esc(logWhen(it.at)) + '</span></div>';
+    var many = it.undo > 1 || /^macro:/.test(it.kind || '');
+    return '<div class="row"><span class="who">' + esc(it.who || 'Someone') + '</span><span class="what">' + esc(text == null ? it.text : text) + (it.undone ? ' <span class="tag">undone</span>' : '') +
+      (many ? ' <button class="linkbtn tl-steps" data-steps="' + it.n + '" aria-expanded="false">Show each change</button>' : '') + '</span>' +
+      (it.undo && !APP.readOnly ? '<button class="btn sm" data-undo="' + it.n + '" data-many="' + it.undo + '">' + icon('back') + (it.undo > 1 ? 'Undo all ' + it.undo : 'Undo') + '</button>'
+        : it.back && !APP.readOnly ? '<button class="btn sm" data-undelete="' + it.back + '">' + icon('back') + 'Bring back</button>' : '') + '<span class="when">' + esc(logWhen(it.at)) + '</span></div>';
+  }
+  /* Everything a macro or a big paste did, opened under its line. */
+  function stepsOf(btn) {
+    var row = btn.closest('.row'), box = row.nextElementSibling;
+    if (box && box.className === 'tl-each') { box.remove(); btn.setAttribute('aria-expanded', 'false'); btn.textContent = 'Show each change'; return; }
+    busy(btn, store.api('api/log/step?n=' + btn.getAttribute('data-steps')).then(function (d) {
+      row.insertAdjacentHTML('afterend', '<ul class="tl-each">' + d.items.map(function (x) { return '<li>' + (x.row ? '<b>' + esc(x.row) + '</b> ' : '') + esc(x.text) + '</li>'; }).join('') + (d.items.length >= 500 ? '<li class="muted">The first 500 are shown.</li>' : '') + '</ul>');
+      btn.setAttribute('aria-expanded', 'true'); btn.textContent = 'Hide';
+    }, sayNo));
+  }
+  function sayNo(e) { toast(e && e.status ? e.message : 'The server can\'t be reached, so nothing was changed.', 'bad'); }
+  /* One line of the history back. If someone has changed the same thing since, both versions are shown first. */
+  function undoStep(btn) {
+    var n = +btn.getAttribute('data-undo'), many = +btn.getAttribute('data-many'), hist = btn.closest('[data-hist]');
+    var run = function () {
+      busy(btn, store.flush().then(function () { return store.api('api/undo', { n: n }); }).then(function (r) {
+        store.rev = r.rev; store.epoch = r.epoch || store.epoch;
+        remote(r.state);
+        if (r.conflicts) { store.parked.push({ id: rnd() + rnd(), ops: r.ops, conflicts: r.conflicts, undo: n }); store.keep(); askConflicts(); return; }
+        toast(r.pending ? 'The undo is sent for approval.' : 'Undone. It is in the history too, so it can be undone itself.', 'good');
+        if (hist && hist.ssAgain) hist.ssAgain(); else if (current === 'activity') renderScreen();
+      }, sayNo));
+    };
+    if (many > 1) confirmBox('Take back all ' + many + ' changes of this step, as one step?', 'Undo all ' + many).then(function (y) { if (y) run(); }); else run();
+  }
+  /* The history of one cell, or of the whole sheet it is on. */
+  function cellHistory(sc) {
+    var sel = (ui[sc.id] || {}).sel || { r: 1, c: 1 }, tg = targetOf(sc.sheet, sel.r, sel.c), a = SE.addr(sel.r, sel.c), whole = false;
+    var m = modal('<h2 data-h></h2><div class="log tl-hist"><div class="empty">Loading…</div></div><div class="foot"><button class="btn" data-whole></button><button class="btn primary" data-close>Close</button></div>', { wide: true });
+    var load = function () {
+      m.el.querySelector('[data-h]').textContent = 'History of ' + (whole ? sc.label : tg.tb ? 'this row' : sc.label + ' ' + a);
+      m.el.querySelector('[data-whole]').textContent = whole ? 'Only this ' + (tg.tb ? 'row' : 'cell') : 'The whole sheet';
+      store.api('api/log?limit=100' + (whole ? '&sheet=' + encodeURIComponent(sc.sheet) : tg.tb ? '&tb=' + encodeURIComponent(tg.tb) + '&id=' + encodeURIComponent(tg.id) : '&sheet=' + encodeURIComponent(sc.sheet) + '&a=' + a)).then(function (d) {
+        m.el.querySelector('.log').innerHTML = d.items.length ? d.items.map(function (it) { return logRow(it); }).join('') : '<div class="empty"><p>No changes recorded here yet.</p></div>';
+      }, sayNo);
+    };
+    m.el.querySelector('[data-whole]').addEventListener('click', function () { whole = !whole; load(); });
+    m.el.ssAgain = load; m.el.setAttribute('data-hist', '');
+    load();
   }
   /* Who changed what, newest first: search the changes, pick one person, or download the whole log for Excel. */
   function activity(view) {
@@ -1251,6 +1402,11 @@
       store.api('api/backups').then(function (d) {
         if (!view.isConnected || current !== 'backups') return;
         view.querySelector('[data-problem]').innerHTML = d.problem ? '<p class="note bad">' + icon('warn') + esc(d.problem) + '</p>' : '';
+        if (d.closed) {  // someone who isn't an owner: only their own tables' deleted rows
+          view.querySelector('.head p').textContent = 'Rows that were deleted from the lists you can see. An owner of this app can also put back a whole day.';
+          var ac = view.querySelector('.head .actions'); if (ac) ac.remove();
+          var se = view.querySelector('[data-copies]'); if (se.closest('section')) se.closest('section').hidden = true;
+        }
         view.querySelector('[data-copies]').innerHTML = d.items.map(function (x) {
           return '<div class="line"><div><b>' + esc(dayName(x.day)) + (x.at ? ', ' + esc(new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : '') + '</b><span>' + esc(KINDS[x.kind] || '') + '</span></div><button class="btn sm" data-look="' + esc(x.id) + '">Look inside</button></div>';
         }).join('') || '<p class="muted">No copies yet. The first one is made today.</p>';
@@ -1258,7 +1414,7 @@
           : d.second.ok === false ? '<p class="note bad">' + icon('warn') + 'The second place for copies can\'t be reached. The copies on this list are fine. Check that its drive is connected; the app tries again every 10 minutes.</p>'
           : '<p class="small muted">' + (d.second.ok ? 'Every copy is also kept in a second place, last checked ' + esc(logWhen(d.second.at)) + '.' : 'Checking the second place for copies…') + '</p>';
         view.querySelector('[data-deleted]').innerHTML = d.deleted.map(function (x) {
-          return '<div class="line"><div><b>' + esc(x.row || 'An empty row') + '</b><span>' + esc(x.tb + ' · ' + (x.who || 'Someone') + ', ' + logWhen(x.at)) + '</span></div>' + (APP.readOnly ? '' : '<button class="btn sm" data-undelete="' + x.id + '">' + icon('back') + 'Bring back</button>') + '</div>';
+          return '<div class="line"><div><b>' + esc(x.row || 'An empty row') + '</b><span>' + esc(x.tb + ' · ' + (x.who || 'Someone') + ', ' + logWhen(x.at)) + '</span></div>' + (ro((wb.tableByName(x.tb) || {}).sheet) ? '' : '<button class="btn sm" data-undelete="' + x.id + '">' + icon('back') + 'Bring back</button>') + '</div>';
         }).join('') || '<p class="muted">Nothing has been deleted. When a row is, it waits here.</p>';
       }, function (e) { if (e.pin) { location.reload(); return; } view.querySelector('[data-copies]').innerHTML = '<p class="muted">The server can\'t be reached right now.</p>'; });
     };
@@ -1270,11 +1426,11 @@
     }, function (e) { toast(e.status ? e.message : 'The server can\'t be reached right now.', 'bad'); renderScreen(); }));
   }
   /* The owner code, when the app was made with one. Resolves to what was typed, or '' when they stop. */
-  function askOwner(problem) {
+  function askOwner(problem, title, ok) {
     return new Promise(function (resolve) {
-      var typed = '', m = modal('<h2>Only the owner can put a backup back</h2><form data-own><label class="field"><span>Owner code</span><input type="password" inputmode="numeric" autocomplete="off" name="v" autofocus></label>' +
+      var typed = '', m = modal('<h2>' + (title || 'Only the owner can put a backup back') + '</h2><form data-own><label class="field"><span>Owner code</span><input type="password" inputmode="numeric" autocomplete="off" name="v" autofocus></label>' +
         (problem ? '<p class="note bad" role="alert">' + icon('warn') + esc(problem) + '</p>' : '<p class="small muted">It was chosen when this app was made. Whoever set the app up knows it.</p>') +
-        '<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Put it back</button></div></form>', { onclose: function () { resolve(typed); } });
+        '<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">' + (ok || 'Put it back') + '</button></div></form>', { onclose: function () { resolve(typed); } });
       m.el.querySelector('form').addEventListener('submit', function (e) { e.preventDefault(); typed = m.el.querySelector('[name=v]').value.trim(); if (typed) m.close(); });
     });
   }
@@ -1313,6 +1469,374 @@
       }, function (e) { box.innerHTML = '<p>' + esc(e.status ? e.message : 'The server can\'t be reached right now.') + '</p><div class="foot"><button class="btn primary" data-close>Close</button></div>'; });
     };
     draw();
+  }
+
+  /* ------------------------------------------------------------------------------------ tools */
+  var PAGES = { activity: 'Activity', backups: 'Backups' };
+  var NAMES = { tools: 'Tools', week: 'This week', forms: 'Phone forms', excel: 'Working in Excel', guards: 'Input guards', people: 'People and access', waiting: 'Waiting for approval' };
+  function pageName(id) {
+    if (id.slice(0, 4) === 'add/') { var sc = SCREENS.filter(function (s) { return s.id === id.slice(4); })[0]; return 'Add ' + singular(sc ? sc.label : '').toLowerCase(); }
+    return PAGES[id] || NAMES[id] || '';
+  }
+  function pageHead(ic, title, text, actions, back) {
+    return (back === false ? '' : '<a class="tl-back" href="#' + (back || 'tools') + '">' + icon('up') + esc(pageName(back || 'tools') || 'Back') + '</a>') +
+      '<div class="head"><div class="grow"><h1>' + icon(ic) + esc(title) + '</h1><p>' + text + '</p></div>' + (actions ? '<div class="actions">' + actions + '</div>' : '') + '</div>';
+  }
+  function mayManage() { return !ME.on || ME.owner; }
+  /* A call only the owner may make: asks for the owner code when the app has one, and keeps it while the page is open. */
+  var ownerCode = '';
+  function ownerCall(path, body) {
+    return store.api(path, Object.assign({}, body, { owner: ownerCode || undefined })).then(null, function (e) {
+      if (!e.owner) throw e;
+      return askOwner(ownerCode ? e.message : '', 'Only the owner can change this', 'Go on').then(function (c) {
+        if (!c) { var x = new Error('Nothing was changed.'); x.status = 1; throw x; }
+        ownerCode = c;
+        return ownerCall(path, body);
+      });
+    });
+  }
+  var TOOLS = {
+    tools: function (view) {
+      var rows = [['week', 'calendar', 'What changed, who did it, and which formulas started to fail. For a Monday morning.'],
+        ['forms', 'edit', 'One big form per list, for adding rows from a phone while you stand next to the work.'],
+        ['excel', 'grid', 'Take a copy, work in Excel and bring your changes back, or keep one Excel file in step with the app.'],
+        mayManage() ? ['guards', 'check', 'Say what a column accepts, so a typing mistake is caught before it is saved.'] : null,
+        mayManage() ? ['people', 'users', ME.on ? 'Who can sign in, and what they may see, change and approve.' : 'Give people their own sign-in, and choose per sheet who sees, changes and approves.'] : null].filter(Boolean);
+      var draw = view.ssRefresh = function () {
+        view.innerHTML = pageHead('sliders', 'Tools', 'For whoever looks after this app.', '', false) + '<nav class="tl-list" aria-label="Tools">' + rows.map(function (r) {
+          return '<a href="#' + r[0] + '">' + icon(r[1]) + '<span><b>' + NAMES[r[0]] + '</b><small>' + r[2] + '</small>' + (r[0] === 'excel' && excelSay ? '<small class="warn-text">The Excel file needs a decision.</small>' : '') + '</span></a>';
+        }).join('') + '</nav>';
+      };
+      draw();
+    },
+
+    /* ---- the week */
+    week: function (view) {
+      var iso = function (d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); };
+      var monday = function (back) { var d = new Date(); d.setHours(12); d.setDate(d.getDate() - (d.getDay() + 6) % 7 - 7 * back); return d; };
+      var st = ui.week = ui.week || { from: iso(monday(0)), to: iso(new Date()) }, text = '';
+      view.innerHTML = pageHead('calendar', 'This week', 'What happened in the app, in one page to read, print or pass on. Nothing is sent by itself.',
+        '<button class="btn" data-copytext>' + icon('copy') + 'Copy as text</button><button class="btn" data-print>' + icon('down') + 'Print</button><button class="btn" data-ics>' + icon('calendar') + 'Weekly reminder</button>') +
+        '<form class="tl-days"><button type="button" class="chip" data-wk="0">This week</button><button type="button" class="chip" data-wk="1">Last week</button><label>From <input type="date" name="from" value="' + st.from + '"></label><label>to <input type="date" name="to" value="' + st.to + '"></label></form><div data-week aria-live="polite"></div>';
+      var box = view.querySelector('[data-week]'), form = view.querySelector('form'), ask = 0;
+      var nice = function (d) { return new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }); };
+      var load = function () {
+        var n = ++ask;
+        form.querySelectorAll('[data-wk]').forEach(function (b) { var m = monday(+b.getAttribute('data-wk')), e = new Date(m); e.setDate(e.getDate() + 6); b.classList.toggle('on', st.from === iso(m) && (st.to === iso(e) || (b.getAttribute('data-wk') === '0' && st.to === iso(new Date())))); });
+        box.innerHTML = '<p class="muted">Loading…</p>';
+        store.api('api/week?from=' + st.from + '&to=' + st.to).then(function (d) {
+          return (d.copy ? store.api('api/week/then?day=' + d.copy) : Promise.resolve(null)).then(function (t) { if (n === ask && view.isConnected) draw(d, t && t.state); });
+        }).then(null, function (e) { if (n === ask) box.innerHTML = '<p class="note bad">' + icon('warn') + esc(e.status ? e.message : 'The server can\'t be reached right now.') + '</p>'; });
+      };
+      var draw = function (d, then) {
+        var now = SE.formulaErrors(wb), was = null, L = [], h = '';
+        if (then) {
+          var w2 = new SE.WB(Object.assign({}, BP, { tables: (BP.tables || []).map(function (t) { return Object.assign({}, t); }) }), then);
+          if (machine) w2.udf = new SE.vba.Machine(BP.vba, w2, host).udf;
+          was = SE.formulaErrors(w2);
+        }
+        var place = function (x) { var row = x.row && x.table ? rowName(x.table, x.row) : ''; return x.table && x.col ? x.table + ' › ' + x.col + (row ? ' (' + row + ')' : '') : x.sheet + ' ' + x.a; };
+        var all = Object.keys(now), fresh = was ? all.filter(function (k) { return !was[k]; }) : [], fixed = was ? Object.keys(was).filter(function (k) { return !now[k]; }).length : 0, old = was ? all.length - fresh.length : all.length;
+        var tables = Object.keys(d.tables), total = tables.reduce(function (n, k) { return n + d.tables[k][0] + d.tables[k][1] + d.tables[k][2]; }, 0);
+        var sec = function (title, items) { if (!items.length) return; L.push('', title); items.forEach(function (x) { L.push('- ' + x); }); h += '<section><h2>' + esc(title) + '</h2><ul>' + items.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></section>'; };
+        var range = nice(st.from) + ' to ' + nice(st.to), sum = total ? plural(total, 'change') + ' by ' + plural(d.people.length, 'person').replace('persons', 'people') + '.' : 'Nobody changed anything.';
+        L.push(APP.title + ': ' + range, sum);
+        h = '<p class="tl-lead">' + esc(sum) + '</p><p class="muted">' + esc(range) + '</p>';
+        var list = function (ks, src) { var by = {}; ks.forEach(function (k) { var x = src[k], c = x.table ? x.table + ' › ' + x.col : place(x); (by[c] = by[c] || []).push(x); }); return Object.keys(by).map(function (c) { var a = by[c]; return a.length === 1 ? place(a[0]) + ' shows ' + a[0].code : c + ': ' + a.length + ' rows show ' + a[0].code + ', for example ' + (rowName(a[0].table, a[0].row) || a[0].a); }); };
+        sec('Formulas that started to fail', list(fresh, now));
+        if (was && !fresh.length) sec('Formulas', ['No formula started to fail.' + (fixed ? ' ' + plural(fixed, 'formula') + ' that failed ' + (fixed === 1 ? 'works' : 'work') + ' again.' : '') + (old ? ' ' + plural(old, 'formula') + ' already failed before: ' + list(all, now).slice(0, 5).join('; ') + '.' : '')]);
+        else if (!was && all.length) sec('Formulas that show an error now', list(all, now).concat(['There is no copy from the start of these days to compare with, so this list doesn\'t say since when.']));
+        sec('What changed', tables.sort(function (a, b) { return d.tables[b][1] + d.tables[b][0] - d.tables[a][1] - d.tables[a][0]; }).map(function (k) { var n = d.tables[k]; return k.replace(/^sheet /, '') + ': ' + [n[0] ? n[0] + ' added' : '', n[1] ? n[1] + ' changed' : '', n[2] ? n[2] + ' deleted' : ''].filter(Boolean).join(', '); }));
+        sec('Who', d.people.map(function (p) { return p.name + ': ' + plural(p.n, 'change') + ' on ' + plural(p.days, 'day') + ', last ' + logWhen(p.last); }));
+        sec('Worth knowing', Object.keys(d.macros).map(function (k) { return 'The macro ' + k + ' ran ' + (d.macros[k] === 1 ? 'once' : d.macros[k] + ' times') + '.'; })
+          .concat(d.undone ? [plural(d.undone, 'step') + (d.undone === 1 ? ' was' : ' were') + ' undone.'] : [], d.restores.concat(d.setup).map(function (r) { return r.who + ' ' + r.text + ' (' + logWhen(r.at) + ').'; }), waitN ? [plural(waitN, 'change') + (waitN === 1 ? ' is' : ' are') + ' waiting for approval.'] : []));
+        var odd = guardsOn().map(function (g) { return [g, SE.guardExceptions(wb, g).length]; }).filter(function (x) { return x[1]; });
+        sec('Older values that don\'t fit the input guards', odd.map(function (x) { return x[0].tb + ' › ' + x[0].col + ': ' + plural(x[1], 'row') + ' (' + SE.guardText(x[0]).toLowerCase() + ')'; }));
+        text = L.join('\n');
+        box.innerHTML = '<div class="tl-week">' + h + '</div>' + (ME.levels ? '<p class="small muted">Only the sheets you can see are in it.</p>' : '');
+      };
+      form.addEventListener('submit', function (e) { e.preventDefault(); });
+      form.addEventListener('change', function () { var a = form.from.value, b = form.to.value; if (a && b && a <= b) { st.from = a; st.to = b; load(); } });
+      form.addEventListener('click', function (e) { var b = e.target.closest('[data-wk]'); if (!b) return; var m = monday(+b.getAttribute('data-wk')), end = new Date(m); end.setDate(end.getDate() + 6); st.from = iso(m); st.to = iso(end < new Date() ? end : new Date()); form.from.value = st.from; form.to.value = st.to; load(); });
+      view.querySelector('[data-print]').addEventListener('click', function () { window.print(); });
+      view.querySelector('[data-copytext]').addEventListener('click', function () {
+        var ok = function () { toast('Copied. Paste it in a message or an email.', 'good'); }, byHand = function () { modal('<h2>Copy this</h2><textarea class="paste-box" rows="14" readonly autofocus>' + esc(text) + '</textarea><div class="foot"><button class="btn primary" data-close>Close</button></div>', { wide: true }).el.querySelector('textarea').select(); };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(ok, byHand); else byHand();  // on a local network without https the browser doesn't let a page copy
+      });
+      view.querySelector('[data-ics]').addEventListener('click', function () {
+        var d = monday(-1), day = iso(d).replace(/-/g, ''), t = function (x) { return x.replace(/([\\;,])/g, '\\$1').replace(/\n/g, '\\n'); };
+        download('Weekly look at ' + APP.title + '.ics', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Sheetsmith//Week//EN', 'BEGIN:VEVENT', 'UID:' + (APP.appId || 'app') + '-week', 'DTSTAMP:' + iso(new Date()).replace(/-/g, '') + 'T000000Z', 'DTSTART:' + day + 'T090000', 'DTEND:' + day + 'T091500', 'RRULE:FREQ=WEEKLY;BYDAY=MO',
+          'SUMMARY:' + t('Look at the week in ' + APP.title), 'DESCRIPTION:' + t('Open ' + location.origin + '/#week and choose Last week.'), 'URL:' + location.origin + '/#week', 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n'), 'text/calendar');
+        toast('Open the file to put it in your calendar: every Monday at 9:00.');
+      });
+      load();
+    },
+
+    /* ---- forms for phones */
+    forms: function (view) {
+      var lists = SCREENS.filter(function (s) { return s.kind === 'table' && wb.tableByName(s.table) && !ro(s.sheet); });
+      view.innerHTML = pageHead('edit', 'Phone forms', 'Open the address on a phone and put it on the home screen. A row typed without a connection waits on the phone and is sent once.') +
+        (lists.length ? '' : '<p class="muted">There is no list here you can add to.</p>') + lists.map(function (sc) {
+          var t = wb.tableByName(sc.table), f = CONF.forms[t.name] || {}, cols = colSpecs(sc, t).filter(function (c) { return c.type !== 'formula' && !c.hidden; }), url = location.origin + '/#add/' + encodeURIComponent(sc.id);
+          return '<section class="tl-form" data-tb="' + esc(t.name) + '"><h2>' + esc(sc.label) + '</h2><p><a href="#add/' + encodeURIComponent(sc.id) + '">' + esc(url.replace('localhost', '<this computer>')) + '</a></p>' + (mayManage() && !APP.readOnly ? '<details><summary>Choose the fields</summary><table class="tl-cols"><thead><tr><th>Field</th><th>Ask for it</th><th>Keep it for the next row</th></tr></thead><tbody>' +
+            cols.map(function (c) { return '<tr><td>' + esc(c.label || c.name) + '</td><td><input type="checkbox" data-show="' + esc(c.name) + '" aria-label="Ask for ' + esc(c.label || c.name) + '"' + (!f.cols || !f.cols.length || f.cols.indexOf(c.name) >= 0 ? ' checked' : '') + '></td><td><input type="checkbox" data-keep="' + esc(c.name) + '" aria-label="Keep ' + esc(c.label || c.name) + ' for the next row"' + ((f.keep || []).indexOf(c.name) >= 0 ? ' checked' : '') + '></td></tr>'; }).join('') +
+            '</tbody></table><button class="btn" data-saveform>Save the fields</button></details>' : '') + '</section>';
+        }).join('') + (location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? '<p class="small muted">On a phone, use this computer\'s network address. It is under About this app.</p>' : '');
+      view.onclick = function (e) {
+        var b = e.target.closest('[data-saveform]'); if (!b || current !== 'forms') return;
+        var forms = clone(CONF.forms), sec = b.closest('[data-tb]'), pick = function (k) { return [].slice.call(sec.querySelectorAll('[data-' + k + ']:checked')).map(function (x) { return x.getAttribute('data-' + k); }); };
+        forms[sec.getAttribute('data-tb')] = { cols: pick('show'), keep: pick('keep') };
+        busy(b, ownerCall('api/conf', { forms: forms }).then(function () { CONF.forms = forms; toast('Saved', 'good'); }, sayNo));
+      };
+    },
+
+    /* ---- Excel */
+    excel: function (view) {
+      view.innerHTML = pageHead('grid', 'Working in Excel', 'For people who are quicker in Excel. Every change that comes from Excel is compared with what others did in the app, and nothing is written over without asking.') +
+        '<div class="two"><section><h2>Take a copy and bring it back</h2><ol class="tl-steps-list"><li><a class="btn" href="api/export-work.xlsx" download>' + icon('down') + 'Download a copy to work on</a></li><li>Change it in Excel and save it. Leave the hidden Row id columns where they are.</li><li><label class="btn">' + icon('up') + 'Bring it back<input type="file" accept=".xlsx" data-bring hidden></label></li></ol><p class="small muted">You see what will change before anything does. New sheets, colours and the order of the rows stay in your file.</p></section>' +
+        '<section data-link></section></div>';
+      var box = view.querySelector('[data-link]'), shown = '';
+      var draw = function (d) {
+        var key = JSON.stringify(d); if (key === shown && box.innerHTML) return; shown = key;
+        var on = d.on, say = { fresh: ['good', 'The file has everything up to ' + (d.wrote ? logWhen(d.wrote) : 'now') + '.'], open: ['', 'Someone has the file open in Excel. What they save comes in by itself. The app\'s own changes are written to the file once it is closed.'], decide: ['bad', 'Changes from Excel need a decision.'], unreadable: ['bad', d.why || 'The file can\'t be read.'],
+          extras: ['bad', 'The file has something the app can\'t keep: ' + (d.extras || []).join(', ') + '. What people type in it still comes in, but the app doesn\'t write to it any more, or that would be lost.'], problem: ['bad', 'The file can\'t be written: ' + (d.why || '')], busy: ['', 'The file is in use at the moment. It is tried again every few seconds.'] }[d.say] || ['', 'Checking the file…'];
+        box.innerHTML = '<h2>One Excel file that stays in step</h2>' + (!d.may ? '<p class="muted">Only an owner of this app can switch this on.</p>' : !on ?
+          '<p>The app keeps an Excel file next to server.py. Whoever saves it in Excel sends their changes to the app, and it is brought up to date whenever nobody has it open.</p><p class="small muted">It isn\'t live cell by cell: Excel shows other people\'s changes when the file is opened again. The file holds every sheet, so whoever can open its folder can read it all. Charts and extra sheets don\'t belong in it.</p><button class="btn" data-x="start">Start</button>'
+          : '<p class="tl-path">' + esc(d.path) + '</p><p class="note ' + (say[0] === 'bad' ? 'bad' : '') + '">' + icon(say[0] === 'bad' ? 'warn' : say[0] ? 'check' : 'info') + esc(say[1]) + '</p>' + (d.came ? '<p class="small muted">Last saved in Excel ' + esc(logWhen(d.came)) + (d.by ? ' by ' + esc(d.by) : '') + '.</p>' : '') +
+            ((d.out || []).length ? '<p class="small muted">Look only, because another column is in the way of its row ids: ' + esc(d.out.join(', ')) + '.</p>' : '') + (d.ask ? '<div data-ask></div>' : '') +
+            '<div class="actions">' + (d.say === 'extras' || d.say === 'unreadable' || d.ask ? '<button class="btn" data-x="fresh">Write a new file, keep this one beside it</button>' : '') + '<button class="btn" data-x="stop">Stop</button></div>');
+        if (d.ask) offer(box.querySelector('[data-ask]'), d.ask, 'Bring the changes in', function (keep, btn) {
+          busy(btn, store.api('api/excel', { do: 'decide', keep: keep }).then(function (r) { shown = ''; draw(r); store.poll(); if (r.say !== 'decide') toast('The changes from Excel are in.', 'good'); }, sayNo));
+        });
+      };
+      var load = view.ssRefresh = function () { store.api('api/excel').then(function (d) { if (current === 'excel') draw(d); }, function () {}); };
+      clearInterval(TOOLS.timer);
+      TOOLS.timer = setInterval(function () { if (current !== 'excel') { clearInterval(TOOLS.timer); return; } if (!document.querySelector('.modal-wrap') && !(box.contains(document.activeElement) && document.activeElement.type === 'radio')) load(); }, 3000);
+      view.onclick = function (e) {
+        var b = e.target.closest('[data-x]'); if (!b || current !== 'excel') return;
+        busy(b, ownerCall('api/excel', { do: b.getAttribute('data-x') }).then(function (d) { shown = ''; draw(d); }, sayNo));
+      };
+      view.querySelector('[data-bring]').addEventListener('change', function (e) {
+        var file = e.target.files[0], input = e.target; if (!file) return;
+        if (file.size > 14e6) { toast('This file is too big to bring back (over 14 MB).', 'bad'); return; }
+        var rd = new FileReader();
+        rd.onload = function () {
+          input.value = '';
+          store.flush().then(function () { return store.api('api/excel', { do: 'bring', file: String(rd.result).split(',')[1] || '' }); }).then(function (d) { bringBack(d, file.name); }, sayNo);
+        };
+        rd.readAsDataURL(file);
+      });
+      load();
+    },
+
+    /* ---- input guards */
+    guards: function (view) {
+      if (!mayManage()) { view.innerHTML = pageHead('check', 'Input guards', 'Only an owner of this app can change these.'); return; }
+      var have = clone(CONF.guards), offers = [];
+      SCREENS.forEach(function (sc) {
+        var t = sc.kind === 'table' && wb.tableByName(sc.table); if (!t) return;
+        SE.suggestGuards(wb, t, colSpecs(sc, t)).forEach(function (g) { if (!have.some(function (x) { return x.tb === g.tb && x.col === g.col && x.kind === g.kind; })) offers.push(g); });
+      });
+      var all = have.concat(offers), by = {};
+      all.forEach(function (g, i) { (by[g.tb] = by[g.tb] || []).push(i); });
+      view.innerHTML = pageHead('check', 'Input guards', 'Suggested from what is in your lists now. None of them does anything until you choose one. They count for typing, pasting, macros and Excel alike.', all.length ? '<button class="btn primary" data-savegu disabled>Save</button>' : '') +
+        (all.length ? '' : '<p class="muted">There is nothing to suggest yet. A list needs at least 8 rows before a pattern shows.</p>') + Object.keys(by).map(function (tb) {
+          return '<section class="tl-gu"><h2>' + esc(tb) + '</h2>' + by[tb].map(function (i) {
+            var g = all[i], bad = SE.guardExceptions(wb, g), sc = SCREENS.filter(function (s) { return s.table === tb; })[0], t = wb.tableByName(tb), c = sc && t && colSpecs(sc, t)[wb.colIndex(t, g.col)];
+            return '<div class="line"><div><b>' + esc(g.col) + '</b><span>' + esc(SE.guardText(g)) + '</span>' + (bad.length ? '<details class="small"><summary>' + plural(bad.length, 'row') + (bad.length === 1 ? ' doesn\'t' : ' don\'t') + ' fit today. ' + (bad.length === 1 ? 'It stays' : 'They stay') + ' as ' + (bad.length === 1 ? 'it is' : 'they are') + '</summary><ul>' + bad.slice(0, 20).map(function (x) { return '<li>' + esc(rowName(tb, x.id) || 'Row ' + x.r) + ': ' + esc(x.v == null || x.v === '' ? '(empty)' : show(x.v, c && typeof x.v === 'number' ? fmtFor(c, null) : null)) + '</li>'; }).join('') + (bad.length > 20 ? '<li>and ' + (bad.length - 20) + ' more</li>' : '') + '</ul></details>' : '') + '</div>' +
+              '<select data-gu="' + i + '" aria-label="' + esc(tb + ', ' + g.col + ': ' + SE.guardText(g)) + '"><option value="off">Off</option><option value="warn"' + (g.mode === 'warn' ? ' selected' : '') + '>Warn</option><option value="stop"' + (g.mode === 'stop' ? ' selected' : '') + '>Refuse</option></select></div>';
+          }).join('') + '</section>';
+        }).join('') + (all.length ? '<p class="small muted">Warn: people are told and may save anyway. Refuse: it isn\'t saved. Cells with a formula aren\'t checked.</p>' : '');
+      view.onchange = function (e) { if (e.target.matches('[data-gu]')) { all[+e.target.getAttribute('data-gu')].mode = e.target.value; view.querySelector('[data-savegu]').disabled = false; } };
+      view.onclick = function (e) {
+        var b = e.target.closest('[data-savegu]'); if (!b) return;
+        var keep = all.filter(function (g) { return g.mode !== 'off'; }).map(function (g) { var x = clone(g); delete x.bad; return x; });
+        busy(b, ownerCall('api/conf', { guards: keep }).then(function () { CONF.guards = keep; toast(keep.length ? plural(keep.length, 'guard') + ' on' : 'No guards on', 'good'); }, sayNo)).then(function () { b.disabled = true; });
+      };
+    },
+
+    /* ---- people and access */
+    people: function (view) {
+      if (!mayManage()) { view.innerHTML = pageHead('users', 'People and access', 'Only an owner of this app can change these.'); return; }
+      var LV = ['No access', 'Look', 'Change, after approval', 'Change', 'Change and approve'];
+      var lead = 'Everybody signs in with a name and a code. The server checks every request, so what someone may not see never reaches their device.';
+      var draw = function (d) {
+        if (!d.on) {
+          var can = d.here || d.code;
+          view.innerHTML = pageHead('users', 'People and access', lead) + '<p>It is off: everyone who can open the app sees and changes everything.</p>' + (can ?
+            '<form class="tl-start" data-start><h2>Switch it on</h2><p class="muted">You become the owner, who always sees and changes everything. Then you add the others.</p><label class="field"><span>Your name</span><input type="text" name="name" maxlength="40" required minlength="2" value="' + esc(store_get('who', '')) + '"></label><label class="field"><span>Your code (at least 4 characters)</span><input type="password" name="code" required minlength="4" autocomplete="new-password"></label><button class="btn primary">Switch it on</button><p class="small muted">If every owner loses their code: on the computer that runs the app, start it with <b>python server.py --roles-off</b>.</p></form>'
+            : '<p class="note">' + icon('info') + 'Switch it on at the computer that runs the app: open this page there. That way nobody can shut the others out from a phone.</p>');
+          var f = view.querySelector('[data-start]');
+          if (f) f.addEventListener('submit', function (e) { e.preventDefault(); busy(f.querySelector('.btn'), store.flush().then(function () { return ownerCall('api/people', { do: 'start', name: f.name.value, code: f.code.value }); }).then(function () { location.reload(); }, sayNo)); });
+          return;
+        }
+        var roleName = function (id) { return id === 'owner' ? 'Owner' : (d.roles.filter(function (r) { return r.id === id; })[0] || { name: 'Nothing' }).name; };
+        view.innerHTML = pageHead('users', 'People and access', lead, '<button class="btn primary" data-p="">' + icon('plus') + 'Add a person</button>') +
+          '<div class="two"><section><h2>People</h2>' + d.people.map(function (p) { return '<div class="line"><div><b>' + esc(p.name) + '</b><span>' + esc(roleName(p.role)) + (p.active ? '' : ', can\'t sign in') + '</span></div><button class="btn sm" data-p="' + p.id + '">Change</button></div>'; }).join('') + '</section>' +
+          '<section><h2>What they may do</h2>' + d.roles.map(function (r) {
+            var n = [0, 0, 0, 0, 0]; d.sheets.forEach(function (s) { n[r.sheets[s] || 0]++; });
+            return '<div class="line"><div><b>' + esc(r.name) + '</b><span>' + n.map(function (x, i) { return x ? LV[i].toLowerCase() + ': ' + plural(x, 'sheet') : ''; }).filter(Boolean).reverse().join(' · ') + '</span></div><button class="btn sm" data-r="' + r.id + '">Change</button></div>';
+          }).join('') + '<p><button class="btn sm" data-r="">' + icon('plus') + 'Another kind of access</button></p></section></div><p class="tl-off"><button class="linkbtn" data-stop>Switch People and access off</button></p>';
+        view.onclick = function (e) {
+          if (current !== 'people') return;
+          var p = e.target.closest('[data-p]'), r = e.target.closest('[data-r]');
+          if (p) person(d.people.filter(function (x) { return x.id === p.getAttribute('data-p'); })[0], d);
+          else if (r) role(d.roles.filter(function (x) { return x.id === r.getAttribute('data-r'); })[0], d);
+          else if (e.target.closest('[data-stop]')) confirmBox('Everyone who can open the app will see and change every sheet, without signing in. The people and their codes are kept for when you switch it on again.', 'Switch it off', true).then(function (y) { if (y) store.api('api/people', { do: 'stop' }).then(function () { location.reload(); }, sayNo); });
+        };
+      };
+      var load = function () { return store.api('api/people').then(draw, function (e) { view.innerHTML = pageHead('users', 'People and access', esc(e.message)); }); };
+      var person = function (p, d) {
+        var m = modal('<h2>' + (p ? esc(p.name) : 'Add a person') + '</h2><form><label class="field"><span>Name</span><input type="text" name="name" maxlength="40" required minlength="2" value="' + esc(p ? p.name : '') + '" autocomplete="off"></label><label class="field"><span>May</span><select name="role">' + d.roles.concat([{ id: 'owner', name: 'Owner: everything, and this page' }]).map(function (r) { return '<option value="' + r.id + '"' + (p && p.role === r.id ? ' selected' : '') + '>' + esc(r.name) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="field"><span>' + (p ? 'New code (leave empty to keep the old one)' : 'Code (at least 4 characters)') + '</span><input type="text" name="code" autocomplete="off"' + (p ? '' : ' required minlength="4"') + '><div class="hint">Tell it to them yourself. It is kept scrambled, so nobody can look it up later.</div></label>' + (p ? '<label class="toggle"><input type="checkbox" name="active"' + (p.active ? ' checked' : '') + '> Can sign in</label>' : '') +
+          '<div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>'), f = m.el.querySelector('form');
+        f.addEventListener('submit', function (e) { e.preventDefault(); busy(f.querySelector('.primary'), store.api('api/people', { do: 'person', person: { id: p && p.id, name: f.name.value, role: f.role.value, code: f.code.value, active: p ? f.active.checked : true } }).then(function () { m.close(); toast('Saved', 'good'); load(); }, sayNo)); });
+      };
+      var role = function (r, d) {
+        var m = modal('<h2>' + (r ? esc(r.name) : 'Another kind of access') + '</h2><form><label class="field"><span>Name</span><input type="text" name="name" maxlength="40" required minlength="2" value="' + esc(r ? r.name : '') + '" placeholder="e.g. Counter"></label><table class="tl-cols"><tbody>' + d.sheets.map(function (s, i) {
+          return '<tr><td>' + esc(s) + '</td><td><select data-s="' + i + '" aria-label="' + esc(s) + '">' + LV.map(function (l, k) { return '<option value="' + k + '"' + ((r ? r.sheets[s] || 0 : 1) === k ? ' selected' : '') + '>' + l + '</option>'; }).join('') + '</select></td></tr>'; }).join('') + '</tbody></table><div data-warn aria-live="polite"></div>' +
+          '<div class="foot">' + (r ? '<button type="button" class="btn danger left" data-drop>Delete</button>' : '') + '<button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></form>', { wide: true }), f = m.el.querySelector('form'), sheets = function () { var o = {}; f.querySelectorAll('[data-s]').forEach(function (x) { o[d.sheets[+x.getAttribute('data-s')]] = +x.value; }); return o; };
+        /* What stops working for them: found by calculating the workbook without those sheets, and by reading the macros. */
+        var warn = function () {
+          var o = sheets(), closed = d.sheets.filter(function (s) { return !o[s]; }), look = d.sheets.filter(function (s) { return o[s] === 1; }), out = [];
+          if (closed.length && closed.length < d.sheets.length) {
+            out = SE.withoutSheets(BP, wb.state, closed).map(function (x) { return x.kind === 'list' ? 'The choices for ' + x.place + ' come from a closed sheet, so they can type anything there.' : x.place + ' needs a closed sheet, so they see (no access) there.'; });
+          }
+          allActions().forEach(function (a) { var uses = SE.vba && SE.vba.sheetsUsed ? SE.vba.sheetsUsed(BP.vba, a.macro, BP) : []; var no = uses.filter(function (s) { return closed.indexOf(s) >= 0; }), only = uses.filter(function (s) { return look.indexOf(s) >= 0; }); if (o[a.sheet] !== 0 && no.length) out.push('The macro ' + a.label + ' uses ' + no.join(' and ') + ', so it won\'t run for them.'); else if (only.length && o[a.sheet] > 1) out.push('The macro ' + a.label + ' uses ' + only.join(' and ') + ', which they may only look at. If it writes there, nothing of it is saved.'); });
+          m.el.querySelector('[data-warn]').innerHTML = out.length ? '<div class="tl-warn"><b>What this means for the rest of the workbook</b><ul>' + out.slice(0, 12).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + (out.length > 12 ? '<li>and ' + (out.length - 12) + ' more places</li>' : '') + '</ul></div>' : '';
+        };
+        f.addEventListener('change', warn); if (r) warn();
+        f.addEventListener('submit', function (e) { e.preventDefault(); busy(f.querySelector('.primary'), store.api('api/people', { do: 'role', role: { id: r && r.id, name: f.name.value, sheets: sheets() } }).then(function () { m.close(); toast('Saved', 'good'); load(); }, sayNo)); });
+        var dr = m.el.querySelector('[data-drop]'); if (dr) dr.addEventListener('click', function () { busy(dr, store.api('api/people', { do: 'drop', id: r.id }).then(function () { m.close(); load(); }, sayNo)); });
+      };
+      view.innerHTML = pageHead('users', 'People and access', lead);
+      load();
+    },
+
+    /* ---- approvals */
+    waiting: function (view) {
+      var load = view.ssRefresh = function () {
+        store.api('api/waiting').then(function (d) {
+          if (current !== 'waiting') return;
+          var open = d.items.filter(function (x) { return x.status === 'waiting'; }), done = d.items.filter(function (x) { return x.status !== 'waiting'; }).slice(0, 30), word = { yes: 'Approved', no: 'Not approved', back: 'Taken back' };
+          var body = function (x) { return '<div><b>' + esc(x.mine ? 'You' : x.who) + '</b><span>' + esc(logWhen(x.at)) + (x.label ? ' · ' + esc(x.label) : '') + '</span><ul>' + x.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + (x.more ? '<li>and ' + x.more + ' more</li>' : '') + '</ul></div>'; };
+          view.innerHTML = pageHead('check', 'Waiting for approval', 'Nothing here counts yet. Once approved, it is saved under the name of whoever asked.', '', false) +
+            (open.length ? open.map(function (x) { return '<div class="line tl-wait">' + body(x) + '<div class="actions">' + (x.may ? '<button class="btn" data-no="' + x.id + '">Don\'t approve</button><button class="btn primary" data-yes="' + x.id + '">Approve</button>' : '<button class="btn sm" data-take="' + x.id + '">Take it back</button>') + '</div></div>'; }).join('') : '<p class="muted">Nothing is waiting.</p>') +
+            (done.length ? '<h2 class="tl-h">Decided</h2>' + done.map(function (x) { return '<div class="line tl-wait">' + body(x) + '<span class="muted">' + word[x.status] + (x.status === 'back' ? '' : ' by ' + esc(x.by)) + (x.note ? ': ' + esc(x.note) : '') + '</span></div>'; }).join('') : '');
+        }, function () {});
+      };
+      view.onclick = function (e) {
+        if (current !== 'waiting') return;
+        var y = e.target.closest('[data-yes]'), n = e.target.closest('[data-no]'), t = e.target.closest('[data-take]');
+        var send = function (id, body, b) {
+          return busy(b, store.api('api/decide', Object.assign({ id: +id }, body)).then(function (r) {
+            if (r.conflicts) {
+              confirmBox('Someone changed this since it was asked: ' + r.conflicts.slice(0, 4).map(function (c) { return c.kind === 'gone' ? 'the row was deleted' : opPlace(c).label + ' is now ' + opShow(c, c.now); }).join(', ') + '. Approve it all the same?', 'Approve anyway').then(function (ok) { if (ok) send(id, { yes: true, force: true }, b); });
+              return;
+            }
+            store.rev = r.rev; remote(r.state); waitN = Math.max(0, waitN - 1); renderNav(); load();
+          }, sayNo));
+        };
+        if (y) send(y.getAttribute('data-yes'), { yes: true }, y);
+        if (t) send(t.getAttribute('data-take'), { yes: false }, t);
+        if (n) {
+          var m = modal('<h2>Not approved</h2><form><label class="field"><span>Why? (they see this)</span><input type="text" name="note" maxlength="300"></label><div class="foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Don\'t approve</button></div></form>');
+          m.el.querySelector('form').addEventListener('submit', function (ev) { ev.preventDefault(); m.close(); send(n.getAttribute('data-no'), { yes: false, note: m.el.querySelector('[name=note]').value }, n); });
+        }
+      };
+      load();
+    }
+  };
+
+  /* What came from Excel, with a choice for everything somebody else changed too. done(keep, button): keep = {number: 'app' | 'excel'} */
+  function offer(el, d, label, done) {
+    var n = d.adds + d.changes + d.deletes, picks = d.conflicts.filter(function (c) { return c.kind !== 'gone'; });
+    el.innerHTML = '<p><b>' + (n ? [d.adds ? plural(d.adds, 'new row') : '', d.changes ? plural(d.changes, 'changed value') : '', d.deletes ? plural(d.deletes, 'deleted row') : ''].filter(Boolean).join(', ') : 'Nothing was changed in this file') + '</b></p>' +
+      (d.lines.length ? '<details class="small"' + (d.lines.length <= 6 ? ' open' : '') + '><summary>Each change</summary><ul>' + d.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + (d.more ? '<li>and ' + d.more + ' more</li>' : '') + '</ul></details>' : '') +
+      d.notes.map(function (x) { return '<p class="note">' + icon('info') + esc(x) + '</p>'; }).join('') +
+      (d.guards.length ? '<div class="mine-list"><b>Left out by the input guards</b>' + d.guards.filter(function (g) { return g.mode === 'stop'; }).map(function (g) { return '<div>' + esc(g.col) + ' ' + esc(g.value) + ' <span class="muted">' + esc(g.row) + '</span>: ' + esc(g.message) + '</div>'; }).join('') + d.guards.filter(function (g) { return g.mode === 'warn'; }).map(function (g) { return '<div>Comes in, but look at it: ' + esc(g.col) + ' ' + esc(g.value) + ' <span class="muted">' + esc(g.row) + '</span>. ' + esc(g.message) + '</div>'; }).join('') + '</div>' : '') +
+      d.conflicts.filter(function (c) { return c.kind === 'gone'; }).map(function (c) { return '<p class="note">' + icon('info') + esc((c.who || 'Someone') + ' deleted the row ' + (c.row || '') + ' in the meantime, so the change to it is left out. The row can be brought back from Backups.') + '</p>'; }).join('') +
+      picks.map(function (c) { return '<fieldset class="clash"><legend>' + esc((c.row || rowName(c.tb, c.id) || c.tb || c.s) + ': ' + (c.kind === 'edited' ? 'delete the row?' : opPlace(c).label)) + '</legend><label><input type="radio" name="x' + c.i + '" value="app"><span><small>' + esc((c.who || 'Someone') + ' in the app' + (c.at ? ', ' + logWhen(c.at) : '')) + '</small><b>' + esc(c.kind === 'edited' ? 'Keep it: ' + opPlace(c).label + ' is now ' + c.say[1] : c.say[1]) + '</b></span></label><label><input type="radio" name="x' + c.i + '" value="excel"><span><small>In Excel</small><b>' + esc(c.say[0]) + '</b></span></label></fieldset>'; }).join('') +
+      (picks.length > 1 ? '<p class="actions"><button class="btn sm" data-allx="app">All from the app</button><button class="btn sm" data-allx="excel">All from Excel</button></p>' : '') + (n ? '<p><button class="btn primary" data-bringit>' + esc(label) + '</button></p>' : label ? '<p><button class="btn" data-bringit>Fine</button></p>' : '');
+    var go = el.querySelector('[data-bringit]'), check = function () { if (go) go.disabled = picks.some(function (c) { return !el.querySelector('[name=x' + c.i + ']:checked'); }); };
+    el.addEventListener('change', check); check();
+    el.addEventListener('click', function (e) {
+      var a = e.target.closest('[data-allx]'); if (a) { el.querySelectorAll('[value=' + a.getAttribute('data-allx') + ']').forEach(function (x) { x.checked = true; }); check(); return; }
+      if (go && e.target.closest('[data-bringit]')) { var keep = {}; d.conflicts.forEach(function (c) { var x = el.querySelector('[name=x' + c.i + ']:checked'); keep[c.i] = c.kind === 'gone' ? 'excel' : x.value; }); done(keep, go); }
+    });
+  }
+  function bringBack(d, name) {
+    var m = modal('<h2>' + esc(name) + '</h2>' + (d.again ? '<p class="note">' + icon('info') + 'Someone changed something in the meantime. Please look once more.</p>' : '') + '<div data-o></div>', { wide: true });
+    offer(m.el.querySelector('[data-o]'), d, 'Bring the changes in', function (keep, btn) {
+      if (!(d.adds + d.changes + d.deletes)) { m.close(); return; }
+      busy(btn, store.api('api/excel', { do: 'take', key: d.key, keep: keep }).then(function (r) {
+        m.close();
+        if (r.again) { bringBack(r, name); return; }
+        store.rev = r.rev; remote(r.state);
+        toast(r.pending ? 'Sent for approval.' : plural(r.taken, 'change') + ' brought in' + (r.left ? ', ' + r.left + ' left out' : '') + '.', 'good');
+      }, sayNo));
+    });
+  }
+
+  /* ------------------------------------------------------------------------------------ the phone form */
+  /* One list, one big form. What is typed stays on the phone until it is added, and an added row until the server has it. */
+  function addPage(view, sc) {
+    var t = wb.tableByName(sc.table), f = CONF.forms[t.name] || {}, all = colSpecs(sc, t), dkey = 'draft.' + sc.id;
+    if (ro(t.sheet)) { view.innerHTML = pageHead(sc.icon, pageName(current), 'You can look at this list, but not add to it.', '', sc.id); return; }
+    var cols = all.filter(function (c) { return c.type !== 'formula' && !c.hidden && (!f.cols || !f.cols.length || f.cols.indexOf(c.name) >= 0 || c.required); }), keepNames = f.keep || [], auto = {}, mine = ui['add.' + sc.id] = ui['add.' + sc.id] || [];
+    var draft = store_get(dkey, null) || {};
+    view.innerHTML = '<div class="tl-add"><a class="tl-back" href="#' + encodeURIComponent(sc.id) + '">' + icon('up') + esc(sc.label) + '</a><h1>' + esc(pageName(current)) + '</h1><form novalidate></form><div class="tl-added" aria-live="polite"></div></div>';
+    var form = view.querySelector('form'), list = view.querySelector('.tl-added');
+    var fill = function (start) {
+      form.innerHTML = cols.map(function (c) {
+        var v = nextId(t, c), dv = colValidation(t, c.j); auto[c.j] = v;
+        c.required = !!(c.required || (dv && !dv.rule.allowBlank && dv.rule.type !== 'any'));
+        var hint = c.hint || (dv && dv.rule.prompt) || (dv && dv.rule.type !== 'list' && dv.rule.type !== 'custom' ? SE.describeRule(dv.rule) : '');
+        return '<label class="field" data-f="' + c.j + '"><span>' + esc(c.label || c.name) + (c.required ? '<em>*</em>' : '') + '</span>' + editorFor(c, v, optionsFor(t, c.j, c, null), fmtFor(c, null)) + (hint ? '<div class="hint">' + esc(hint) + '</div>' : '') + '<div class="err" hidden></div></label>';
+      }).join('') + '<button class="btn primary tl-big">' + icon('plus') + 'Add</button>';
+      Object.keys(start).forEach(function (n) { var c = cols.filter(function (x) { return x.name === n; })[0], el = c && form.querySelector('[name="c' + c.j + '"]'); if (!el) return; if (el.type === 'checkbox') el.checked = start[n] === true; else { el.value = start[n]; if (el.value !== start[n]) el.value = ''; } });
+    };
+    var typed = function (only) { var o = {}; cols.forEach(function (c) { var el = form.querySelector('[name="c' + c.j + '"]'); if (!el || (only && only.indexOf(c.name) < 0)) return; var v = el.type === 'checkbox' ? el.checked : el.value; if (v !== '' && v !== false && !(auto[c.j] != null && String(auto[c.j]) === v)) o[c.name] = v; }); return o; };
+    var paint = view.ssRefresh = function () {
+      var q = (store.queue || []).reduce(function (n, b) { return n + b.ops.filter(function (o) { return o.t === 'radd' && o.tb === t.name; }).length; }, 0);
+      list.innerHTML = (q ? '<p class="note">' + icon('wifi') + plural(q, 'row') + (q === 1 ? ' is' : ' are') + ' waiting on this phone. ' + (q === 1 ? 'It goes' : 'They go') + ' to the server once it can be reached. You can go on adding.</p>' : '') +
+        mine.slice(-6).reverse().map(function (x) { return '<div class="line"><div><b>' + esc(x.name) + '</b><span>' + x.say + '</span></div></div>'; }).join('');
+    };
+    fill(draft); paint();
+    form.addEventListener('input', function () { store_set(dkey, typed()); });
+    form.addEventListener('change', function () { store_set(dkey, typed()); });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var btn = form.querySelector('.tl-big'); if (btn.disabled) return;
+      form.querySelectorAll('.field.bad').forEach(function (x) { x.classList.remove('bad'); x.querySelector('.err').hidden = true; });
+      var snap = clone(wb.state), ops = [wb.addRow(t, t.columns.map(function () { return null; }))], id = ops[0].id, rr = t._d1 + wb.rows(t).length - 1, bad = [], odd = [], any = false;
+      cols.forEach(function (c) { var v = readEditor(form, c); if (v == null || v === false) return; if (auto[c.j] !== v) any = true; var made = wb.setCell(t.sheet, rr, t._c1 + c.j, v); if (auto[c.j] != null && auto[c.j] === v) made.forEach(function (o) { o.seq = true; }); ops = ops.concat(made); });
+      all.forEach(function (c) { if (cols.indexOf(c) >= 0) return; var v = nextId(t, c); if (v != null) wb.setCell(t.sheet, rr, t._c1 + c.j, v).forEach(function (o) { o.seq = true; ops.push(o); }); });  // a number column that isn't asked for still counts on
+      cols.forEach(function (c) { var v = wb.value(t.sheet, rr, t._c1 + c.j), res = wb.check(t.sheet, rr, t._c1 + c.j, v); if (!res.ok) (res.warn ? odd : bad).push([c.j, res.message, c]); else if (c.required && (v == null || v === '')) bad.push([c.j, 'Please fill this in.', c]); });
+      SE.guardCheck(wb, guardsOn(), ops).forEach(function (g) { (g.mode === 'warn' ? odd : bad).push([g.ci, g.message, { name: g.col }]); });
+      var undo = function () { wb.state = snap; wb.index(); };
+      if (!any) { undo(); toast('Fill something in first.'); return; }
+      if (bad.length) {
+        undo();
+        bad.forEach(function (b) { var el = form.querySelector('[data-f="' + b[0] + '"]'); if (!el) { toast(b[2].name + ': ' + b[1], 'bad'); return; } el.classList.add('bad'); var er = el.querySelector('.err'); er.textContent = b[1]; er.hidden = false; });
+        var first = form.querySelector('.field.bad input, .field.bad select, .field.bad textarea'); if (first) { first.focus(); first.scrollIntoView({ block: 'center' }); }
+        return;
+      }
+      var save = function () {
+        var x = { name: rowName(t.name, id) || 'A row', say: 'Sending…' }, keep = typed(keepNames); mine.push(x);
+        var sent = store.send(ops, { sure: odd.length > 0 });
+        store_set(dkey, keep); fill(keep); paint(); window.scrollTo(0, 0);
+        sent.then(function (r) {
+          r = r || {};
+          x.say = r.offline ? 'Waiting on this phone' : r.pending ? 'Sent for approval' : r.conflict ? 'Not added' : 'Added';
+          if (r.offline || r.conflict) { paint(); return; }
+          var i = wb.rows(t).findIndex(function (y) { return y.id === id; }); if (i < 0) { paint(); return; }
+          return fireChange(t.sheet, cols.map(function (c) { return { r: t._d1 + i, c: t._c1 + c.j }; })).then(paint);
+        });
+      };
+      if (odd.length) { undo(); var after = ops; confirmBox(odd.map(function (o) { return (o[2].label || o[2].name) + ': ' + o[1]; }).join('\n'), 'Add it anyway').then(function (y) { if (!y) return; wb.apply(clone(after)); save(); }); return; }
+      save();
+    });
   }
 
   /* ------------------------------------------------------------------------------------ menus */
@@ -1356,7 +1880,8 @@
   function macrosMenu() {
     var acts = allActions();
     var m = modal('<h2>Macros</h2><p class="muted">The workbook\'s macros, running right here.</p><div class="kpis" style="grid-template-columns:1fr">' + acts.map(function (a) {
-      return '<button class="btn macro" data-macro="' + esc(a.macro) + '" data-label="' + esc(a.label) + '">' + icon('bolt') + esc(a.label) + '</button>';
+      var note = (APP.notes || {})[a.macro.toLowerCase()];
+      return '<div class="tl-macro"><button class="btn macro" data-macro="' + esc(a.macro) + '" data-label="' + esc(a.label) + '">' + icon('bolt') + esc(a.label) + '</button>' + (note ? '<p class="small">' + esc(note).replace(/\n/g, '<br>') + '</p>' : '') + '</div>';
     }).join('') + '</div>');
     m.el.addEventListener('click', function (e) { if (e.target.closest('[data-macro]')) m.close(); });
   }
@@ -1366,6 +1891,13 @@
   }
   function askName(force) {
     if (MODE !== 'server') return Promise.resolve();
+    if (ME.on) {
+      if (force) {
+        var me = modal('<h2>' + esc(ME.name) + '</h2><p class="muted">' + esc(ME.role) + '</p><div class="foot"><button class="btn" data-out>Sign out</button><button class="btn primary" data-close>Close</button></div>');
+        me.el.querySelector('[data-out]').addEventListener('click', function (e) { busy(e.currentTarget, store.flush().then(function () { return store.api('api/logout', {}); }).then(function () { location.reload(); }, sayNo)); });
+      }
+      return Promise.resolve();
+    }
     if (store_get('who', '') && !force) return Promise.resolve();
     return new Promise(function (resolve) {
       var m = modal('<h2>What\'s your name?</h2><p class="muted">It shows next to your changes in the Activity list, so others know who did what.</p><form><label class="field"><input type="text" name="n" maxlength="40" value="' + esc(store_get('who', '')) + '" autofocus placeholder="e.g. Sam"></label>' +
@@ -1389,7 +1921,7 @@
       var el = e.target;
       var mac = el.closest('[data-macro]');
       if (mac) { e.preventDefault(); runMacro(mac.getAttribute('data-macro'), mac.getAttribute('data-label'), mac); return; }
-      if (el.closest('[data-new]') && current && current.kind === 'table') { openRecord(current, null); return; }
+      if (el.closest('[data-new]') && current && current.kind === 'table') { if (matchMedia('(max-width: 720px)').matches && MODE !== 'preview') go('add/' + current.id); else openRecord(current, null); return; }
       if (el.closest('[data-paste]') && current && current.kind === 'table') { pasteRows(current); return; }
       var row = el.closest('[data-row]');
       if (row && current && current.kind === 'table' && !el.closest('.modal')) { openRecord(current, row.getAttribute('data-row')); return; }
@@ -1403,6 +1935,9 @@
       if (el.closest('[data-who]')) { askName(true); return; }
       if (el.closest('[data-here]')) { hereMenu(); return; }
       var und = el.closest('[data-undelete]'); if (und) { undelete(und); return; }
+      var un = el.closest('[data-undo]'); if (un) { undoStep(un); return; }
+      var ste = el.closest('[data-steps]'); if (ste) { stepsOf(ste); return; }
+      if (el.closest('[data-cellhist]') && current && current.kind === 'grid') { cellHistory(current); return; }
       var look = el.closest('[data-look]'); if (look) { copyDialog(look.getAttribute('data-look'), look.closest('.line').querySelector('b').textContent); return; }
       var mk = el.closest('[data-makecopy]');
       if (mk) { busy(mk, store.flush().then(function () { return store.api('api/backups/make', {}); }).then(function () { toast('Copy made', 'good'); renderScreen(); }, function (e) { toast(e.status ? e.message : 'The server can\'t be reached right now.', 'bad'); })); return; }
@@ -1437,7 +1972,7 @@
         var mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], Tab: [0, e.shiftKey ? -1 : 1] }[e.key];
         if (mv) { e.preventDefault(); gridSelect(view, current, sel.r + mv[0], sel.c + mv[1]); return; }
         if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); gridEdit(view, current); return; }
-        if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); var c0 = wb.cellAt(current.sheet, sel.r, sel.c); if (c0 && !c0.virtual && !APP.readOnly) { store.send(setTarget(targetOf(current.sheet, sel.r, sel.c), null)); renderScreen(); } return; }
+        if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); var c0 = wb.cellAt(current.sheet, sel.r, sel.c); if (c0 && !c0.virtual && !ro(current.sheet)) { store.send(setTarget(targetOf(current.sheet, sel.r, sel.c), null)); renderScreen(); } return; }
         if ((e.key || '').length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); gridEdit(view, current, e.key); }
       }
     });
@@ -1452,14 +1987,29 @@
     root.querySelector('[data-pin]').addEventListener('submit', function (e) {
       e.preventDefault();
       fetch('api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: root.querySelector('[name=pin]').value }), credentials: 'same-origin' })
-        .then(function (r) { if (r.ok) start(); else pinScreen(r.status === 429 ? 'Too many wrong PINs from this device. Wait 5 minutes and try again.' : 'That PIN isn\'t right.'); }, function () { pinScreen('Can\'t reach the server.'); });
+        .then(function (r) { if (r.ok) location.reload(); else pinScreen(r.status === 429 ? 'Too many wrong PINs from this device. Wait 5 minutes and try again.' : 'That PIN isn\'t right.'); }, function () { pinScreen('Can\'t reach the server.'); });
+    });
+  }
+  /* With People and access on: name and code, once per device. */
+  function personScreen(err) {
+    root.innerHTML = '<div class="card pinbox"><div class="brand" style="justify-content:center">' + mark() + '</div><h2>' + esc(APP.title) + '</h2>' +
+      '<form data-pin class="tl-sign"><label class="field"><span>Your name</span><input type="text" name="name" autocomplete="username" value="' + esc(store_get('who', '')) + '" autofocus></label><label class="field"><span>Your code</span><input type="password" name="code" autocomplete="current-password"></label>' +
+      (err ? '<p class="small warn-text" role="alert">' + esc(err) + '</p>' : '') + '<button class="btn primary" style="width:100%">Sign in</button><p class="small muted">No code yet, or lost it? Ask the owner of this app.</p></form></div>';
+    var f = root.querySelector('[data-pin]');
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var name = f.querySelector('[name=name]').value.trim();
+      busy(f.querySelector('.btn'), fetch('api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, code: f.querySelector('[name=code]').value }), credentials: 'same-origin' }).then(function (r) {
+        if (r.ok) { store_set('who', name); location.reload(); return; }
+        return r.json().then(function (d) { store_set('who', name); personScreen(d.error); });
+      }, function () { personScreen('Can\'t reach the server.'); }));
     });
   }
   function boot(state) {
     wb = new SE.WB(BP, state);
     machine = SE.vba && BP.vba && BP.vba.length && APP.macros !== false ? new SE.vba.Machine(BP.vba, wb, host) : null;
     if (machine) wb.udf = machine.udf;
-    host.user = store_get('who', '') || (MODE === 'server' ? '' : 'Me');
+    host.user = myName() || (MODE === 'server' ? '' : 'Me');
     frame();
     wire();
     route();
@@ -1468,11 +2018,12 @@
       if (store.queue.length) { store.queue.forEach(function (b) { wb.apply(clone(b.ops)); }); renderScreen(); }
     }
     if (store.start) store.start();
-    if (machine) machine.fire('Workbook_Open', null).then(function (r) { if (r) applyResult(r, true); });
+    if (machine) fire('Workbook_Open', null);
     askName(false);
     if (window.parent !== window) window.parent.postMessage({ ss: 'ready' }, '*');
   }
   function start() {
+    if (DATA.gate) { if (DATA.gate === 'person') personScreen(); else pinScreen(); return; }
     store.load().then(function (r) { if (r.needPin) pinScreen(); else boot(r.state); }, function (e) {
       if (e.pin) { pinScreen(); return; }
       root.innerHTML = '<div class="card pinbox"><h2>Can\'t reach the app\'s server</h2><p class="muted">Is <b>server.py</b> still running on the computer that shares this app? Then reload this page.</p><button class="btn primary" onclick="location.reload()">Reload</button></div>';
