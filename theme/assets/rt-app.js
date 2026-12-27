@@ -104,6 +104,7 @@
     return SE.formatValue(v, fmt);
   }
   function isNumType(t) { return /^(number|integer|money|percent)$/.test(t); }
+  function noteOf(macro) { return (APP.notes || {})[macro.split('.').pop().toLowerCase()] || ''; }
   function colSpecs(sc, t) {
     var by = {};
     (sc.columns || []).forEach(function (c) { by[c.name] = c; });
@@ -684,7 +685,7 @@
   }
   function macroButtons(sheet) {
     return allActions().filter(function (a) { return a.sheet === sheet; }).map(function (a) {
-      return '<button class="btn macro" data-macro="' + esc(a.macro) + '" data-label="' + esc(a.label) + '" title="' + esc((APP.notes || {})[a.macro.toLowerCase()] || '') + '">' + icon('bolt') + esc(a.label) + '</button>';
+      return '<button class="btn macro" data-macro="' + esc(a.macro) + '" data-label="' + esc(a.label) + '" title="' + esc(noteOf(a.macro)) + '">' + icon('bolt') + esc(a.label) + '</button>';
     }).join('');
   }
   function head(sc, sub, extra) {
@@ -1880,7 +1881,7 @@
   function macrosMenu() {
     var acts = allActions();
     var m = modal('<h2>Macros</h2><p class="muted">The workbook\'s macros, running right here.</p><div class="kpis" style="grid-template-columns:1fr">' + acts.map(function (a) {
-      var note = (APP.notes || {})[a.macro.toLowerCase()];
+      var note = noteOf(a.macro);
       return '<div class="tl-macro"><button class="btn macro" data-macro="' + esc(a.macro) + '" data-label="' + esc(a.label) + '">' + icon('bolt') + esc(a.label) + '</button>' + (note ? '<p class="small">' + esc(note).replace(/\n/g, '<br>') + '</p>' : '') + '</div>';
     }).join('') + '</div>');
     m.el.addEventListener('click', function (e) { if (e.target.closest('[data-macro]')) m.close(); });

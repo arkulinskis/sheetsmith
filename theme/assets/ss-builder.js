@@ -106,7 +106,7 @@
       title: title, subtitle: st.subtitle || '', color: st.color || bp.app.color, appId: st.appId || SS.slug(title) + '-' + Math.abs(hashStr(JSON.stringify(bp.file || {}) + title)).toString(36),
       screens: SS.screens(bp, st), actions: SS.actions(bp, st).filter(function (a) { return !a.hidden; }),
       events: st.events !== false, macros: st.macros !== false, readOnly: !!st.readOnly,
-      notes: SS.macroTexts(bp, st), noteSheets: SS.macroSheets(bp), guards: Object.assign({}, st.guards || {})
+      notes: SS.macroTexts(bp, st), noteSheets: SS.macroSheets(bp), guards: (Array.isArray(st.guards) ? st.guards : []).filter(function (g) { return g.mode === 'warn' || g.mode === 'stop'; })
     };
   };
   /* What every macro does, in plain words: read from its code by rules (SE.vba.notes), or the owner's own words
@@ -389,7 +389,8 @@
         { n: okF, of: f.total, label: 'formulas', note: plural(Object.keys(f.functions).length, 'function') + ' used' },
         { n: v.ok, of: macros, label: 'macros', note: macros ? (part ? part + ' run partly' : bad ? bad + ' can\'t run' : 'run as they are') : 'none in this file' },
         { n: s.rules || 0, of: s.rules || 0, label: 'input rules', note: plural(s.formats || 0, 'colour rule') }],
-      notes: notes.slice(0, 20).map(function (n) { return { lead: n.lead, text: n.text, kind: n.kind }; }), structure: str, rows: s.rows || 0 };
+      notes: notes.slice(0, 20).map(function (n) { return { lead: n.lead, text: n.text, kind: n.kind }; }), structure: str, rows: s.rows || 0,
+      health: SS.healthView(bp, st), proof: SS.proofCounts(SS.proof(bp)) };
   };
 
   SS.screensView = function (bp, st) {
@@ -403,6 +404,21 @@
   };
 
   var OPS = { equal: '=', notEqual: '≠', greaterThan: '>', lessThan: '<', greaterThanOrEqual: '≥', lessThanOrEqual: '≤', between: 'between', notBetween: 'not between' };
+  /* Input guards: what the lists in the workbook already keep to, with the rows that don't, and what the owner chose. */
+  SS.guardsView = function (bp, st) {
+    var wb = new SE.WB(bp), chosen = {}, out = [];
+    (Array.isArray(st && st.guards) ? st.guards : []).forEach(function (g) { chosen[g.id] = g; });
+    SS.screens(bp, st).forEach(function (sc) {
+      var t = sc.kind === 'table' && wb.tableByName(sc.table); if (!t) return;
+      SE.suggestGuards(wb, t, sc.columns).forEach(function (g) {
+        var bad = g.bad, mine = chosen[g.id]; delete g.bad;
+        var date = g.kind === 'date';
+        out.push({ g: g, mode: mine ? mine.mode : 'off', table: sc.label, col: g.col, text: SE.guardText(g), nbad: bad.length,
+          bad: bad.slice(0, 20).map(function (x) { return 'Row ' + x.r + ': ' + (x.v == null || x.v === '' ? 'empty' : date && typeof x.v === 'number' ? SE.serialToIso(x.v) : String(x.v).slice(0, 80)) + '. ' + x.message; }) });
+      });
+    });
+    return out;
+  };
   SS.rulesView = function (bp) {
     var an = SS.analysis(bp), rules = [], formats = [];
     bp.sheets.forEach(function (s) {
@@ -434,7 +450,7 @@
     var an = SS.analysis(bp), acts = SS.actions(bp, st), byMod = {}, actBy = {};
     an.vba.procs.forEach(function (p) { (byMod[p.module] = byMod[p.module] || []).push(p); });
     acts.forEach(function (a) { actBy[a.macro.toLowerCase()] = a; });
-    var total = an.vba.procs.length, mods = [];
+    var total = an.vba.procs.length, mods = [], notes = SS.macroNotes(bp), own = (st && st.notes) || {};
     (bp.vba || []).forEach(function (m) {
       var procs = byMod[m.name] || [];
       if (!procs.length && !(m.code || '').trim()) return;
@@ -442,7 +458,8 @@
       mods.push({ name: m.name, kind: kind, lines: plural((m.code || '').split('\n').length, 'line'), procs: procs.map(function (p) {
         var a = actBy[SS.macroName(p).toLowerCase()] || actBy[p.name.toLowerCase()];
         var role = p.event ? 'Event: ' + (p.eventNote || p.event) : a && a.sheet ? 'Button on ' + a.sheet : p.button ? 'Macro anyone can run' : p.udf ? 'Function: works inside cell formulas' : p.kind === 'function' ? 'Function' : 'Helper (called by other code)';
-        return { name: p.name, status: p.status, role: role, issues: p.issues.map(function (i) { return 'Line ' + i.line + ': ' + i.text; }),
+        var key = p.name.toLowerCase(), auto = notes[key] && notes[key].module === m.name ? notes[key].text : '';
+        return { name: p.name, status: p.status, role: role, key: key, auto: auto, own: auto && own[key] || '', note: auto && (own[key] || auto), issues: p.issues.map(function (i) { return 'Line ' + i.line + ': ' + i.text; }),
           action: a && p.status !== 'no' ? { macro: a.macro, label: a.label, hidden: !!a.hidden } : null };
       }) });
     });

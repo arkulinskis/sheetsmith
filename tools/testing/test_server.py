@@ -274,6 +274,102 @@ bad(call("replace_workbook", pid, media("bakery")))
 as_user(None)
 assert denied("replace_workbook", pid, media("bakery"))
 
+# ---------------------------------------------------------------------------------- the health check and the proof in a shared report
+as_user(ana)
+health = {"effort": {"size": "medium", "label": "Some work first", "why": "1 macro."}, "secret": "leak", "groups": [
+    {"id": "broken", "title": "Broken today", "n": 1, "more": 0, "items": [{"lead": "1 cell shows #REF!", "text": "Points at nothing.", "where": "Orders!B2", "fix": "Fix it.", "x": "leak"}]},
+    {"id": "behind", "title": "Stays", "n": 1, "more": 0, "items": [{"lead": "Macro MailBob", "text": "Outlook.", "where": "Module1, line 3", "fix": ""}]}, {"id": "odd"}, "junk"]}
+full = dict(rep, health=health, proof={"total": 47, "same": 45, "digits": 1, "diff": 1, "none": 0, "by": "Microsoft Excel", "causes": [{"label": "uses your own VBA function", "n": 1, "place": "leak"}], "diff_list": ["leak"]})
+tok = ok(call("share_report", pid, full))["report"]["token"]
+got = ok(call("get_report", tok))["report"]
+assert "leak" not in json.dumps(got) and len(got["health"]["groups"]) == 2 and got["proof"]["same"] == 45, got["health"]
+ok(call("share_report", pid, full, True))
+got = call("get_report", tok)["report"]
+assert "Bob" not in json.dumps(got) and "Orders" not in json.dumps(got) and got["health"]["groups"][1]["more"] == 1, "findings name parts of the workbook, so they go too"
+ok(call("stop_report", pid))
+
+# ---------------------------------------------------------------------------------- test workbooks for Excel
+import io  # noqa: E402
+import zipfile  # noqa: E402
+qx = [e for e in call("get_projects")["examples"] if e["example"] == "quote"][0]["id"]
+made = anvil.server.call("test_workbook", qx, None, [{"s": "Quote", "a": "B4", "v": 7.25}])
+sheet = zipfile.ZipFile(io.BytesIO(made["file"].get_bytes())).read("xl/worksheets/sheet1.xml").decode()
+assert made["ok"] and '<c r="B4"' in sheet and "<v>7.25</v>" in sheet and "(test)" in made["file"].name
+back, _ = M["Projects"].read_file(made["file"].get_bytes(), "x.xlsm")
+assert [s for s in back["sheets"] if s["name"] == "Quote"][0]["cells"]["B4"]["v"] == 7.25, "our own reader reads it back"
+bad(anvil.server.call("test_workbook", qx, None, [{"s": "Nope", "a": "B4", "v": 1}]))
+bad(anvil.server.call("test_workbook", None, None, []))
+as_user(bob)
+bad(anvil.server.call("test_workbook", pid, None, []), "somebody else's workbook is never handed out")
+as_user(None)
+bad(anvil.server.call("test_workbook", pid, None, []))
+assert anvil.server.call("test_workbook", None, media("quote"), [])["ok"], "a try-out workbook works without an account"
+
+# ---------------------------------------------------------------------------------- quotes
+assert denied("ask_quote", pid, health) and denied("admin_quotes") and denied("project_quote", pid)
+as_user(bob)
+bad(call("ask_quote", pid, health)), bad(call("project_quote", pid)), bad(call("cancel_ask", pid))
+for fn, args in [("admin_quotes", ()), ("admin_make_quote", (pid, health)), ("admin_save_quote", ("x", 0, {})), ("admin_delete_quote", ("x",))]:
+    assert denied(fn, *args), fn
+as_user(ana)
+assert ok(call("project_quote", pid))["quote"] is None
+bad(call("ask_quote", qx, health), "examples get no quotes")
+assert ok(call("ask_quote", pid, health, "Please  keep the colours"))["quote"]["status"] == "asked"
+ok(call("ask_quote", pid, health, "again"))
+assert len(T.quotes.search()) == 1, "one open quote per project"
+qt = T.quotes.search()[0]["token"]
+bad(call("get_quote", qt), "a request isn't readable as a quote")
+as_user(admin)
+assert call("admin_overview")["quotes_new"] == 1
+q = ok(call("get_quote", qt))["quote"]
+assert q["lines"][0] == {"text": "We convert your workbook", "cents": 50000} and len(q["lines"]) == 3 and q["lines"][1]["cents"] is None and q["email"] == "ana@example.com" and "leak" not in json.dumps(q)
+bad(call("admin_save_quote", qt, 0, {}, True), "a line without an amount isn't sent")
+bad(call("answer_quote", qt, 0, True, "Admin"), "an admin can't accept for the client")
+q = ok(call("admin_save_quote", qt, 0, {"lines": [{"text": "We convert your workbook", "cents": 50000}, {"text": "MailBob becomes a button", "cents": 12050}, {"text": "", "cents": None}, "x"], "until": "2999-01-01"}))["quote"]
+assert q["status"] == "draft" and q["version"] == 1 and q["total"] == 62050 and len(q["lines"]) == 2
+as_user(ana)
+assert call("project_quote", pid)["quote"] == {"status": "asked", "token": None, "title": q["title"], "total": None, "currency": "USD", "expired": False, "updated": call("project_quote", pid)["quote"]["updated"]}, "a draft shows nothing"
+bad(call("get_quote", qt)), bad(call("answer_quote", qt, 1, True, "Ana"))
+as_user(admin)
+bad(call("admin_save_quote", qt, 0, {}, True), "an old copy doesn't overwrite")
+ok(call("admin_save_quote", qt, 1, {}, True))
+as_user(ana)
+assert call("get_projects")["quotes"][0]["total"] == 62050
+q = ok(call("get_quote", qt))["quote"]
+assert q["version"] == 2 and "email" not in q and "ask" not in q, "no admin fields for the client"
+bad(call("cancel_ask", pid), "a quote that has arrived isn't taken back")
+for who in (bob, None):
+    as_user(who)
+    bad(call("get_quote", qt)), bad(call("answer_quote", qt, 2, True, "Bob"))
+as_user(admin)
+ok(call("admin_save_quote", qt, 2, {"lines": [{"text": "We convert your workbook", "cents": 70000}], "anyone": True}, True))
+as_user(ana)
+assert bad(call("answer_quote", qt, 2, True, "Ana Lima"))["reload"], "only the version on the screen can be accepted"
+bad(call("answer_quote", qt, 3, True, " "))
+as_user(None)
+assert ok(call("get_quote", qt))["quote"]["total"] == 70000, "the admin switched the link on"
+as_user(ana)
+q = ok(call("answer_quote", qt, 3, True, "Ana Lima", "Go"))["quote"]
+assert q["status"] == "accepted" and q["answer"]["name"] == "Ana Lima" and q["answer"]["total"] == 70000 and q["answer"]["version"] == 3
+bad(call("answer_quote", qt, 3, False, "Ana Lima"), "an answer is final")
+as_user(admin)
+bad(call("admin_save_quote", qt, 3, {"lines": []}), "an accepted quote is locked")
+t2 = ok(call("admin_make_quote", pid, health))["token"]
+assert t2 != qt and ok(call("admin_make_quote", pid, None))["token"] == t2
+ok(call("admin_save_quote", t2, 0, {"lines": [{"text": "More", "cents": 0}], "until": "2999-01-01"}, True))
+T.quotes.get(token=t2)["data"] = dict(T.quotes.get(token=t2)["data"], until="2020-01-01")
+as_user(ana)
+bad(call("answer_quote", t2, 1, True, "Ana"), "too late")
+ok(call("answer_quote", t2, 1, False, "Ana"))
+assert call("get_projects")["quotes"] == []
+as_user(admin)
+ok(call("admin_delete_quote", t2))
+assert len(T.quotes.search()) == 1
+gone = ok(call("copy_project", ex["id"]))["id"]
+t3 = ok(call("admin_make_quote", gone, health))["token"]
+ok(call("delete_project", gone))
+assert T.quotes.get(token=t3) is None, "open quotes go with the project"
+
 # ---------------------------------------------------------------------------------- one free workbook once payments are on
 anvil.secrets.SECRETS["stripe_secret_key"] = "sk_test_123"
 as_user(bob)
@@ -322,7 +418,7 @@ if "legal_server" in M:
 
 # ---------------------------------------------------------------------------------- every callable is covered by a permission check
 # A callable that changes data without require_user / a C.require_* check is a security hole. List the public ones here.
-PUBLIC = {"log_client_error", "session_ping", "get_me", "submit_feedback", "get_projects", "inspect_workbook", "get_project", "note_download", "legal_state", "legal_accept", "lifetime_status", "lifetime_confirm", "get_report"}
+PUBLIC = {"log_client_error", "session_ping", "get_me", "submit_feedback", "get_projects", "inspect_workbook", "get_project", "note_download", "legal_state", "legal_accept", "lifetime_status", "lifetime_confirm", "get_report", "test_workbook", "get_quote", "answer_quote"}
 for name, (f, need) in sorted(anvil.server.CALLABLES.items()):
     if name in PUBLIC:
         continue

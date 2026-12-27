@@ -43,10 +43,32 @@ def clean(d, hide):
     if hide and notes:
         notes = [{"lead": "", "text": "%d thing%s to check. The details name parts of the workbook, so they were left out of this link." % (len(notes), "" if len(notes) == 1 else "s"), "kind": "warn"}]
     color = str(st.get("color") or "")
-    return {"level": d["level"], "answer": C.text(d.get("answer"), 80), "rows": _n(d.get("rows")), "notes": notes, "names_hidden": bool(hide),
+    return {"level": d["level"], "answer": C.text(d.get("answer"), 80), "rows": _n(d.get("rows")), "notes": notes, "names_hidden": bool(hide), "health": clean_health(d.get("health"), hide), "proof": _proof(d.get("proof")),
             "counts": [{"n": _n(c.get("n")), "of": _n(c.get("of")), "label": C.text(c.get("label"), 30), "note": C.text(c.get("note"), 60)} for c in _list(d.get("counts"), 6) if isinstance(c, dict)],
             "structure": {"title": "A workbook" if hide else C.text(st.get("title"), 80), "file": "" if hide else C.text(st.get("file"), 160),
                           "color": color if len(color) == 7 and color[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in color[1:]) else "#1D7A4F", "sheets": sheets, "links": links}}
+
+
+def clean_health(h, hide):
+    """The health check: groups of findings and how much work it is. hide: only how many there are."""
+    if not isinstance(h, dict):
+        return None
+    e = h.get("effort") if isinstance(h.get("effort"), dict) else {}
+    groups = []
+    for g in _list(h.get("groups"), 6):
+        if not isinstance(g, dict) or g.get("id") not in ("broken", "links", "behind", "risks"):
+            continue
+        items = [{"lead": C.text(i.get("lead"), 160), "text": C.text(i.get("text"), 500), "where": C.text(i.get("where"), 300), "fix": C.text(i.get("fix"), 300)}
+                 for i in _list(g.get("items"), 25) if isinstance(i, dict)]
+        groups.append({"id": g["id"], "title": C.text(g.get("title"), 60), "n": _n(g.get("n")), "more": _n(g.get("n")) if hide else _n(g.get("more")), "items": [] if hide else items})
+    return {"effort": {"size": e.get("size") if e.get("size") in ("small", "medium", "large") else "medium", "label": C.text(e.get("label"), 40), "why": C.text(e.get("why"), 400)}, "groups": groups}
+
+
+def _proof(p):
+    if not isinstance(p, dict):
+        return None
+    return dict({k: _n(p.get(k)) for k in ("total", "same", "digits", "diff", "none")}, by=C.text(p.get("by"), 60),
+                causes=[{"label": C.text(c.get("label"), 80), "n": _n(c.get("n"))} for c in _list(p.get("causes"), 16) if isinstance(c, dict)])
 
 
 def _mine(project_id):

@@ -14,7 +14,7 @@ from anvil.tables import app_tables
 import anvil.tables as tables
 
 from . import common as C
-from . import Blueprint, DemoData, Lifetime, Reports, WorkbookReader
+from . import Blueprint, DemoData, Lifetime, Quotes, Reports, WorkbookReader
 
 MAX_FILE = WorkbookReader.MAX_FILE
 MAX_PROJECTS = 60
@@ -108,7 +108,7 @@ def get_projects():
     examples = [_meta(r, me) for r in app_tables.projects.search(is_demo=True) if r["example"]]
     order = list(DemoData.EXAMPLE_ORDER)
     examples.sort(key=lambda m: order.index(m["example"]) if m["example"] in order else 99)
-    return {"mine": mine, "examples": examples, "limit": MAX_PROJECTS}
+    return {"mine": mine, "examples": examples, "limit": MAX_PROJECTS, "quotes": Quotes.waiting_for(me) if me is not None else []}
 
 
 # --------------------------------------------------------------------------------------------- reading files
@@ -235,6 +235,7 @@ def delete_project(project_id):
     if r["owner"] == me and r["downloads"] and not r["from_example"]:
         me["workbooks_used"] = int(me["workbooks_used"] or 0) + 1  # its app lives on, so it keeps counting as the free workbook
     Reports.remove_for(r)
+    Quotes.remove_for(r)
     r.delete()
     return C.ok()
 
@@ -365,5 +366,6 @@ def admin_delete_project(project_id):
     r = C.row_by_id(app_tables.projects, project_id)
     if r is not None:
         Reports.remove_for(r)
+        Quotes.remove_for(r)
         r.delete()
     return C.ok()

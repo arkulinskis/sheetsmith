@@ -88,7 +88,14 @@
 
   function clean(f) { return String(f || '').replace(/\s+/g, '').replace(/\$/g, '').toUpperCase(); }
 
+  var proofs = typeof WeakMap === 'function' ? new WeakMap() : null;
   SS.proof = function (bp) {
+    if (proofs && proofs.has(bp)) return proofs.get(bp);
+    var p = makeProof(bp);
+    if (proofs) proofs.set(bp, p);
+    return p;
+  };
+  function makeProof(bp) {
     var file = bp.file || {}, saved = file.saved && !isNaN(new Date(file.saved)) ? new Date(file.saved).getTime() : 0;
     var before = SE.clock, list = formulaCells(bp), out = { total: list.length, same: 0, digits: [], diff: [], none: 0, left: 0, sheets: [], by: file.app || '', saved: file.saved || '', manual: !!file.manual, name: file.name || '', clocky: 0 };
     var bySheet = {};
@@ -117,7 +124,7 @@
     } finally { SE.clock = before; }
     out.nsame = out.same; out.ndigits = out.digits.length; out.ndiff = out.diff.length;
     return out;
-  };
+  }
   var LABEL = { gone: 'an empty row was left out', unread: 'a formula we can\'t read', missing: 'a function we don\'t have yet', link: 'reads another workbook', random: 'random numbers', follows: 'follows from another difference', typed: 'typed over a calculated column',
     own: 'its own formula in a calculated column', clock: 'depends on the date or time', cut: 'reads a part that was cut', hand: 'the workbook calculates by hand', udf: 'uses your own VBA function', near: 'the same to 10 digits or more', open: 'cause not found yet' };
 
@@ -166,6 +173,21 @@
       say('open', 'We don\'t know why yet. Both values are listed so you can judge, and nothing is hidden.');
     });
   }
+
+  /* For the page: the counts, the causes, the first differences. */
+  SS.proofView = function (p, all) {
+    var cut = function (l) { return all ? l : l.slice(0, 25); };
+    return { total: p.total, same: p.nsame, ndigits: p.ndigits, ndiff: p.ndiff, none: p.none, left: p.left, has: !!p.has, by: p.by, saved: p.saved, manual: p.manual, name: p.name, causes: p.causes || [], diff: cut(p.diff), digits: cut(p.digits) };
+  };
+  function csvCell(v) { v = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(v) && isNaN(Number(v))) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; }
+  SS.proofCsv = function (p) {
+    var rows = [['Cell', 'Formula', 'Stored by Excel', 'Sheetsmith', 'Why']];
+    p.diff.forEach(function (d) { rows.push([d.place, d.f, d.stored, d.ours, d.cause]); });
+    p.digits.forEach(function (d) { rows.push([d.place, d.f, d.stored, d.ours, 'The same to 15 digits, all that Excel shows']); });
+    var a = document.createElement('a'), url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n')], { type: 'text/csv' }));
+    a.href = url; a.download = SS.slug(p.name.replace(/\.\w+$/, '') || 'workbook') + '-differences.csv'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  };
 
   /* ---------------------------------------------------------------- test values */
   function leftText(cells, p) { for (var c = p.c - 1; c >= Math.max(1, p.c - 3); c--) { var x = cells[SE.addr(p.r, c)]; if (x && typeof x.v === 'string' && !x.f) return x.v; } return ''; }

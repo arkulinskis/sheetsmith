@@ -10,6 +10,7 @@ import datetime as dt
 import re
 
 import anvil.server
+import anvil.tables as tables
 import anvil.users
 from anvil.tables import app_tables
 
@@ -83,6 +84,8 @@ def row_by_id(table, row_id):
         return None
     try:
         return table.get_by_id(row_id)
+    except tables.TransactionConflict:
+        raise  # the transaction runs again: this isn't a missing row
     except Exception:
         return None
 
