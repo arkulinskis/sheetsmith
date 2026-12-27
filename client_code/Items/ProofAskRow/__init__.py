@@ -1,6 +1,7 @@
 from anvil import *
 
 from ._anvil_designer import ProofAskRowTemplate
+from ... import state
 
 
 class ProofAskRow(ProofAskRowTemplate):
@@ -8,4 +9,5 @@ class ProofAskRow(ProofAskRowTemplate):
 
     def __init__(self, **properties):
         super().__init__(**properties)
-        self.box.classes["off"] = self.item["how"] != "same"
+        state.set_attr(self.box, "title", self.item["f"])  # the formula itself, for the curious
+        self.box.classes["off"] = self.item["how"] not in ("same", "digits")

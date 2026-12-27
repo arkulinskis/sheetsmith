@@ -448,7 +448,7 @@ name: Sheetsmith
 native_deps:
   head_html: |
     <link rel="stylesheet" href="_/theme/nd.css?v=5bbedab50d">
-    <script defer src="_/theme/nd-stage.js?v=001b9dac4b"></script>
+    <script defer src="_/theme/nd-stage.js?v=e8e42a9000"></script>
     <script defer src="_/theme/ss-nd.js?v=be9158ece4"></script>
     <script src="_/theme/legal-kit.js?v=9199d03edc"></script>
     <!-- seo:start (APP_MAKER/seo: edit seo/apps/sheetsmith.json and run seo.py, not here) -->
@@ -508,12 +508,12 @@ native_deps:
     <!-- Prepsto feedback panel: every "Submit feedback" link and button opens it (it is the only feedback channel). No floating button, no cookies, nothing loads until it is opened. Codes: APP_MAKER/prepsto-links.json -->
     <script src="https://prepsto.com/_/theme/widget.js" data-prepsto="atfsscf" data-button="false" data-label="Submit feedback" async></script>
     <link rel="stylesheet" href="_/theme/icons.css?v=294a223341">
-    <link rel="stylesheet" href="_/theme/app.css?v=9d3c9aabc0">
+    <link rel="stylesheet" href="_/theme/app.css?v=9f46f0737d">
     <script src="_/theme/app-kit.js?v=1577e8160a"></script>
     <script src="_/theme/rt-formula.js?v=56cf6d7277"></script>
     <script src="_/theme/rt-vba.js?v=c4864814d3"></script>
     <script src="_/theme/ss-builder.js?v=562b2ac992"></script>
-    <script src="_/theme/ss-proof.js?v=effd451623"></script>
+    <script src="_/theme/ss-proof.js?v=a67563d8c8"></script>
     <!-- the generated app's files (ss-builder.js fetches them for the download; tools/assets.py keeps the ?v= current) -->
     <meta name="ss-asset" content="_/theme/rt-app.js?v=730352bd6b">
     <meta name="ss-asset" content="_/theme/rt-app.css?v=e6f8840efd">

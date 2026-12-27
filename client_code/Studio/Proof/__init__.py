@@ -27,7 +27,8 @@ class Proof(ProofTemplate):
         self._draw(False)
         self.places = ss.py(ss.SS.proofPlaces(st.bp, st.js_settings()))
         self.by_place = {p["place"]: p for p in self.places}
-        self.rows = [{"place": self.places[0]["place"], "text": ""}] if self.places else []
+        first = next((p for p in self.places if p["num"] and not p["label"].endswith("#")), None) or (self.places[0] if self.places else None)  # changing an order's number moves nothing
+        self.rows = [{"place": first["place"], "text": ""}] if first else []
         self.try_part.visible = bool(self.places)
         self.no_places.visible = not self.places and bool(self.proof.total)
         self.back_part.visible = False
@@ -55,6 +56,10 @@ class Proof(ProofTemplate):
         self.line.text = ("%s saved this file%s and wrote each formula's result next to it. We calculated every formula again and compared. "
                           "We don't run Excel ourselves." % (by, " on " + when if when else "")) if v["has"] else (
             "%s saved it without calculating. Open it in Excel, save it and use it as a newer version, or make a test workbook below." % by)
+        if not v["has"] and (studio.cur().project.get("example") or studio.cur().project.get("copy")):
+            self.line.text = "We wrote this example ourselves with fresh dates, so Excel hasn't calculated it. The Northgate Floors example holds Excel's results; or let your own Excel calculate this one below."
+        elif studio.cur().project.get("example") or studio.cur().project.get("copy"):
+            self.line.text = "We made this example and put in the results that real Excel calculated for it. Sheetsmith calculated every formula again and compared. We don't run Excel ourselves."
         more = []
         if v["none"] and v["has"]:
             more.append("%s without a stored result, so there was nothing to compare." % state.plural(v["none"], "formula came", "formulas came"))

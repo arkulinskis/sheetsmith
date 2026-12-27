@@ -12,6 +12,7 @@
     <h2 class="st-h">Input guards</h2>
     <p class="muted" anvil:name="guards_note">Extra checks, suggested from what your lists hold today. Each is off until you switch it on: Warn tells people and lets them save, Refuse doesn't. They count for typing, pasting, macros and Excel alike, and you can change them later inside the app.</p>
     <anvil-component type="RepeatingPanel" name="guards_panel" prop:item_template="Sheetsmith.Items.GuardRow"></anvil-component>
+    <anvil-component type="Button" name="guards_button" prop:role='["btn", "btn-sm", "btn-ghost"]'></anvil-component>
     <p class="muted" anvil:name="no_guards">Nothing to suggest. A list needs at least 8 rows before a pattern shows.</p>
   </div>
   <div class="ui-card st-block">

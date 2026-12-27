@@ -31,12 +31,12 @@
       var w = Math.max(1, el.clientWidth), hh = Math.max(1, el.clientHeight);
       R.setSize(w, hh, false); cam.aspect = w / hh; cam.updateProjectionMatrix();
       if (api.resize) api.resize(w, hh);
-      if (!moving()) draw(performance.now());
+      draw(performance.now());   // resizing empties the canvas: redraw at once, or it flashes blank
     }
     function moving() { return !opt.still && !calm(); }
     function draw(now) {
       if (dead || !R) return;
-      var dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016); last = now;
+      var dt = Math.max(0, Math.min(0.05, last ? (now - last) / 1000 : 0.016)); last = now;
       if (api.frame) api.frame(now / 1000, dt);
       R.render(scene, cam);
       if (!el.classList.contains('nd-on')) el.classList.add('nd-on');

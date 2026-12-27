@@ -19,6 +19,8 @@ class Overview(OverviewTemplate):
         self.dom_nodes["screens_link"].addEventListener("click", self._screens)
         self.dom_nodes["proof_link"].addEventListener("click", self._proof)
         self.dom_nodes["proof_link"].hidden = not self.data["proof"]["total"]
+        if self.data["proof"]["none"] == self.data["proof"]["total"]:
+            self.dom_nodes["proof_link"].textContent = "Check the results against your own Excel"
         state.heading(self.ask_head, 2)
         self.quote = None
         self.admin_token = None

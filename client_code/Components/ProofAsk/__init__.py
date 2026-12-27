@@ -37,8 +37,9 @@ class ProofAsk(ProofAskTemplate):
         r = ss.py(ss.SS.proofAsk(self.demo, ss.js(pick)))
         self.rows_panel.items = r["rows"]
         same = len([x for x in r["rows"] if x["how"] == "same"])
+        near = len([x for x in r["rows"] if x["how"] == "digits"])
         n = len(r["rows"])
-        self.verdict.text = "All %d results are the same" % n if same == n else "%d of %d results are the same" % (same, n)
+        self.verdict.text = "All %d results are the same" % n if same == n else "%d of %d results are the same%s" % (same, n, ", %d differ%s after the 15th digit" % (near, "s" if near == 1 else "") if near else "")
 
     @handle("w", "change")
     @handle("l", "change")

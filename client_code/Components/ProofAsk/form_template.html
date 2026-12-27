@@ -13,10 +13,10 @@ help_text: |
     <label class="ui-field"><span>Flooring</span><anvil-component type="DropDown" name="f"></anvil-component></label>
     <label class="ui-field"><span>Discount</span><anvil-component type="DropDown" name="c"></anvil-component></label>
   </div>
+  <anvil-component type="Label" name="verdict" prop:role='["pa-verdict"]'></anvil-component>
   <div class="pa-table">
     <div class="pa-row pa-head" aria-hidden="true"><span></span><span>Excel</span><span>Sheetsmith</span></div>
     <anvil-component type="RepeatingPanel" name="rows_panel" prop:item_template="Sheetsmith.Items.ProofAskRow"></anvil-component>
   </div>
-  <anvil-component type="Label" name="verdict" prop:role='["pa-verdict"]'></anvil-component>
   <anvil-component type="Label" name="when" prop:role='["fine-print"]'></anvil-component>
 </div>

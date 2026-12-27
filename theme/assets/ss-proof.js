@@ -233,6 +233,9 @@
       var cells = bp.sheets.filter(function (s) { return s.name === x.s; })[0].cells, t = a.find(x.s, SE.parseA1(x.a).r, SE.parseA1(x.a).c);
       out.push({ place: x.s + '!' + x.a, label: t ? t.name + ', ' + t.t.columns[SE.parseA1(x.a).c - t.c1].name : leftText(cells, SE.parseA1(x.a)), f: x.f, before: show(u, x.z, v), after: show(v, x.z, u) });
     });
+    var order = {}; bp.sheets.forEach(function (s, i) { order[s.name] = i; });
+    out.forEach(function (x) { var k = x.place.lastIndexOf('!'), p = SE.parseA1(x.place.slice(k + 1)); x.k = order[x.place.slice(0, k)] * 1e9 + p.r * 1e4 + p.c; });
+    out.sort(function (a, b) { return a.k - b.k; });
     return { changed: out.slice(0, 200), n: out.length, total: n };
   };
   /* The workbook that came back: is it the one we gave (same formulas, our test values), and did a program calculate it? */
@@ -261,8 +264,8 @@
     var c = demo.calc || (demo.calc = new Calc(demo.bp)), key = [JSON.stringify(pickd[0]), JSON.stringify(pickd[1]), pickd[2], JSON.stringify(pickd[3])].join('|'), known = demo.answers[key];
     ['B4', 'B5', 'B6', 'B8'].forEach(function (a, i) { c.put('Quote', a, { v: pickd[i] }); });
     return { key: key, rows: demo.cells.map(function (a, i) {
-      var ours = c.value('Quote', a), cells = demo.bp.sheets.filter(function (s) { return s.name === 'Quote'; })[0].cells, st = cells[a].s != null ? demo.bp.styles[cells[a].s] : null, z = st && st.z;
-      return { cell: a, label: leftText(cells, SE.parseA1(a)), f: '=' + cells[a].f, excel: known ? show(known[i], z, ours) : '', ours: show(ours, z, known && known[i]), how: known ? compare(known[i], ours) : 'none', full: known ? exact(known[i]) + ' / ' + exact(ours) : '' };
+      var ours = c.value('Quote', a), how = known ? compare(known[i], ours) : 'none', off = how === 'same' ? undefined : ours, cells = demo.bp.sheets.filter(function (s) { return s.name === 'Quote'; })[0].cells, st = cells[a].s != null ? demo.bp.styles[cells[a].s] : null, z = st && st.z;
+      return { cell: a, label: leftText(cells, SE.parseA1(a)), f: '=' + cells[a].f, excel: known ? show(known[i], z, off) : '', ours: show(ours, z, off === undefined ? undefined : known && known[i]), how: how, full: known ? exact(known[i]) + ' / ' + exact(ours) : '' };
     }) };
   };
 

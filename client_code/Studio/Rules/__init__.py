@@ -18,7 +18,10 @@ class Rules(RulesTemplate):
             el.visible = bool(rules)
         self.no_rules.visible = not rules
         guards = st.view("guards")
-        self.guards_panel.items = guards
+        self._guards = guards
+        first = [g for i, g in enumerate(guards) if i < 6 or g["mode"] != "off" or g["nbad"]]  # those with exceptions are the ones to look at
+        self.guards_panel.items = first
+        self.guards_button.visible, self.guards_button.text = len(first) < len(guards), "Show all %d suggestions" % len(guards)
         self.guards_note.visible, self.no_guards.visible = bool(guards), not guards
         self.formats_panel.items = formats
         for el in (self.formats_note, self.formats_table):
@@ -34,3 +37,8 @@ class Rules(RulesTemplate):
         self.names_card.visible = bool(v["names"])
         self.names_count.text = str(len(v["names"]))
         self.names_panel.items = v["names"]
+
+    @handle("guards_button", "click")
+    def guards_button_click(self, **event_args):
+        self.guards_panel.items = self._guards
+        self.guards_button.visible = False
