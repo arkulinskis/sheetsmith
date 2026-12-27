@@ -1815,13 +1815,14 @@
      which has the last word: tools/testing/test_guards.py runs both on the same values. */
   function guardKey(v) { return typeof v === 'number' ? 'n' + (+v.toFixed(9)) : 't' + (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v)).trim().toLowerCase(); }
   function guardSay(v, date) { return date ? serialToIso(Math.floor(v)) : String(+(+v).toFixed(6)); }
+  function guardWord(v) { var t = v === true ? 'True' : v === false ? 'False' : typeof v === 'number' ? guardSay(v) : String(v); return t.length <= 40 ? t : t.slice(0, 38) + '…'; }
   SE.guardKey = guardKey;
   SE.guardProblem = function (g, cell, others) {
     if (cell && cell.f) return '';
     var v = cell ? cell.v : null, k = g.kind, num = typeof v === 'number';
     if (v == null || (typeof v === 'string' && !v.trim())) return k === 'filled' ? 'This can\'t be left empty.' : '';
     if (k === 'date' || k === 'number' || k === 'whole') {
-      if (!num) return 'This should be a ' + (k === 'date' ? 'date' : 'number') + ', not \u201c' + (String(v).length <= 40 ? v : String(v).slice(0, 38) + '…') + '\u201d.';
+      if (!num) return 'This should be a ' + (k === 'date' ? 'date' : 'number') + ', not \u201c' + guardWord(v) + '\u201d.';
       if (k === 'whole' && v !== Math.trunc(v)) return 'This should be a whole number.';
       var lo = g.min, hi = g.max, d = k === 'date';
       if ((lo != null && v < lo) || (hi != null && v > hi)) return 'This should be ' + (lo != null && hi != null ? 'between ' + guardSay(lo, d) + ' and ' + guardSay(hi, d) : lo != null ? guardSay(lo, d) + ' or ' + (d ? 'later' : 'more') : guardSay(hi, d) + ' or ' + (d ? 'earlier' : 'less')) + '.';
@@ -1829,7 +1830,7 @@
       var t = (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v)).trim().toLowerCase();
       if (!g.list.some(function (x) { return guardKey(x) === guardKey(v) || String(x).trim().toLowerCase() === t; })) return 'This should be one of: ' + g.list.slice(0, 12).join(', ') + '.';
     } else if (k === 'unique') {
-      if (others && others[guardKey(v)]) return '\u201c' + v + '\u201d is already in this list.';
+      if (others && others[guardKey(v)]) return '\u201c' + guardWord(v) + '\u201d is already in this list.';
     } else if (k === 'length' && g.max != null && String(v).length > g.max) return 'This should be at most ' + g.max + ' characters.';
     return '';
   };

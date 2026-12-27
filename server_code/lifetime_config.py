@@ -15,7 +15,8 @@ APP_NAME = "Sheetsmith"
 FREE = [
     "One workbook, complete: macros, network version, offline page",
     "Try and preview as many workbooks as you like",
-    "Backups, change history and conflict protection, always",
+    "The proof against Excel and the health check, for every workbook",
+    "Backups, undo, people and access, input guards, conflict protection, always",
 ]
 PAID = [
     "Every workbook you have, no limit (up to 60 at a time)",

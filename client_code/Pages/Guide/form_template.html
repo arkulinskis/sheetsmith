@@ -8,7 +8,9 @@
           <a href="#guide/screens" data-sec="screens">Sheets → screens</a>
           <a href="#guide/formulas" data-sec="formulas">Formulas</a>
           <a href="#guide/vba" data-sec="vba">VBA macros</a>
+          <a href="#guide/proof" data-sec="proof">Checking the numbers</a>
           <a href="#guide/network" data-sec="network">Run it on a network</a>
+          <a href="#guide/team" data-sec="team">People, phones and Excel</a>
           <a href="#guide/safe" data-sec="safe">Keeping data safe</a>
           <a href="#guide/limits" data-sec="limits">Limits &amp; privacy</a>
         </nav>
@@ -54,7 +56,7 @@
             <h2><i class="ic ic-calc"></i>Formulas</h2>
             <p><anvil-component type="Label" name="fn_line" prop:role='["t"]' prop:text="The app calculates formulas itself, in the browser, so they work offline. These functions are supported:"></anvil-component></p>
             <div class="ui-card"><anvil-component type="Sheetsmith.Components.CodeList" name="functions_list"></anvil-component></div>
-            <p class="muted gd-after">Also: A1 and table references (<code>[@Qty]</code>, <code>Orders[Total]</code>, <code>Orders[[#Totals],[Qty]]</code>), named ranges, cross-sheet references, whole columns (<code>A:A</code>), array constants, and VBA Functions from the workbook. FILTER, SORT and UNIQUE give their first value (no spilling yet). A function that isn't on the list shows <code>#NAME?</code>; the studio lists any your workbook uses.</p>
+            <p class="muted gd-after">Also: A1 and table references (<code>[@Qty]</code>, <code>Orders[Total]</code>, <code>Orders[[#Totals],[Qty]]</code>), named ranges, cross-sheet references, whole columns (<code>A:A</code>), array constants, and VBA Functions from the workbook. Formulas that work on whole ranges at once calculate too; a result that would spill over several cells shows its first value. A function that isn't on the list shows <code>#NAME?</code>; the studio lists any your workbook uses.</p>
           </section>
 
           <section id="gd-vba">
@@ -77,6 +79,18 @@
             <p class="muted">A macro that runs too long (an endless loop) is stopped, with a message. Changes a macro made before an error are kept, like in Excel.</p>
           </section>
 
+          <section id="gd-proof">
+            <h2><i class="ic ic-check"></i>Checking the numbers</h2>
+            <p>Excel stores the result of every formula in the file. The studio's <b>Proof</b> tab calculates each formula again and shows the two next to each other.</p>
+            <ul>
+              <li><b>Every difference is listed with its cause</b>, also when only the 16th digit differs: a function we don't have, a link to another workbook, a value somebody typed over a formula, a date that has passed since. When we don't know the cause, it says so.</li>
+              <li><b>Your own numbers.</b> Put values in any input cell and see at once which results move.</li>
+              <li><b>Your own Excel as the judge.</b> Download a test workbook with your numbers in it. The old results are taken out, so whatever is in it when you bring it back was calculated by your Excel.</li>
+              <li>We don't run Excel ourselves, and macros aren't part of this comparison: the <b>Macros</b> tab says in plain words what each one reads, changes and asks, and names the lines it couldn't make sense of.</li>
+            </ul>
+            <p>The <b>health check</b> on Overview lists what is broken in the workbook today, links to other files, what stays behind and what can go wrong later, each with its cells and what to do.</p>
+          </section>
+
           <section id="gd-network">
             <h2><i class="ic ic-wifi"></i>Run it on a network</h2>
             <ol>
@@ -87,10 +101,24 @@
             <div class="gd-term" tabindex="0" role="region" aria-label="Server options">python3 server.py --port 9000     another port
 python3 server.py --pin 4821     ask for a PIN first
 python3 server.py --owner 7305   ask for this code before a backup is put back
+python3 server.py --roles-off    switch People and access off, if nobody gets in any more
 python3 server.py --reset        start over with the workbook's data (keeps a backup)</div>
             <p><b>It doesn't open on my phone.</b> Check the phone is on the same Wi-Fi (not mobile data or a guest network), and that the computer's firewall lets Python accept connections on private networks (Windows asks the first time). Office networks sometimes block devices from talking to each other; ask whoever runs the network.</p>
             <p><b>Updating the app.</b> Change it in Sheetsmith, download again, and replace <code>index.html</code> and <code>server.py</code>. Keep the <code>data</code> folder: your data stays. New tables are added; existing rows are kept, also when columns moved. A copy named "before update" is made first. When the workbook itself changed in Excel, open your project, choose More, then <b>Use a newer version of the workbook</b>.</p>
             <p><b>Keeping it running.</b> Leave the window open, or start it when the computer starts (Task Scheduler on Windows, a login item on Mac, a systemd service or cron <code>@reboot</code> on Linux).</p>
+          </section>
+
+          <section id="gd-team">
+            <h2><i class="ic ic-users"></i>People, phones and Excel</h2>
+            <p>These are inside the app you download, under <b>Tools</b>.</p>
+            <ul>
+              <li><b>People and access.</b> Off until you switch it on. Then each person signs in with their own PIN, and for each sheet you say whether they see it, edit it, or ask for approval first. The server checks this for every request, and a closed sheet's data never leaves it.</li>
+              <li><b>Input guards.</b> Extra checks suggested from your own rows, with the rows that don't fit shown. Off, a warning, or a refusal. Set them in the studio (<b>Rules</b>) or in the app.</li>
+              <li><b>Phone forms.</b> A short address per list with big fields, for the home screen. A row typed without a connection waits on the phone and is sent once.</li>
+              <li><b>Working in Excel.</b> Take a copy, change it and bring it back; or let the app keep one Excel file next to <code>server.py</code> that updates both ways each time it is saved and closed. It isn't live cell by cell, and while somebody has it open the app waits.</li>
+              <li><b>This week.</b> What was added, changed, removed and left open, on one page to print or copy, with a weekly reminder for your calendar. Nothing is emailed.</li>
+              <li><b>Undo.</b> In <b>Activity</b>, take back one edit or everything a macro did. If somebody changed the same field since, the app asks first.</li>
+            </ul>
           </section>
 
           <section id="gd-safe">
@@ -103,7 +131,7 @@ python3 server.py --reset        start over with the workbook's data (keeps a ba
               <li><b>No connection.</b> Changes wait on the phone or laptop, also when the page is closed, and are sent once when the server answers again.</li>
               <li><b>A second place.</b> Put a text file called <code>second-copy.txt</code> next to <code>server.py</code> with one line, a folder on another disk or a network folder. Every copy goes there too. If the first disk breaks, start the app on another computer with the same file: the old copies appear in <b>Backups</b>, ready to put back.</li>
             </ul>
-            <p class="muted">Apps downloaded before December 2026 get all this once you download them again and replace <code>index.html</code> and <code>server.py</code>.</p>
+            <p class="muted">Apps you downloaded earlier get everything on this page once you download them again and replace <code>index.html</code> and <code>server.py</code>.</p>
           </section>
 
           <section id="gd-limits">
@@ -113,6 +141,7 @@ python3 server.py --reset        start over with the workbook's data (keeps a ba
               <li>Old .xls files: open them in Excel and save as .xlsm first.</li>
               <li>Trying Sheetsmith without an account: the workbook is read and set aside, nothing is kept. Saved projects keep the workbook in your account until you delete them.</li>
               <li>A shared report (Overview, <b>Share this report</b>) shows counts and names to anyone with its link, never cell values. You can leave the names out, and stop sharing at any time.</li>
+              <li>When you choose <b>Ask us to do it</b>, the people who run Sheetsmith open that project to write your quote. The quote is on a private page. If you accept or decline it, your answer, the name you typed and the date stay with us even when you delete the project.</li>
               <li>The app you download is yours: it runs on your computers, its data stays there, and it never calls Sheetsmith or anyone else.</li>
             </ul>
             <p class="muted">Found a workbook Sheetsmith reads wrongly? <a href="https://prepsto.com/#f/atfsscf" target="_blank" rel="noopener" data-prepsto-open>Tell us</a>, ideally with a copy that has no private data in it.</p>

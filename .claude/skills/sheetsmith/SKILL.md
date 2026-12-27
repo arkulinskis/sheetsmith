@@ -154,9 +154,21 @@ Sign-up keeps the tick box (`legal.consent_field()` in Pages/Auth). Feedback = P
   package or module (server `Items.py` + client `Items/` = "Cannot resolve imported module"). The template's example
   server module is `ExampleItems.py` for that reason.
 
+## Proof, health check, quotes (New Dawn round 2, December 2026)
+
+- `theme/assets/ss-proof.js`: `SS.proof(bp)` compares the values Excel stored with ours; never round a difference away, give it a
+  cause in `why()`. Only claim "Excel" for values real Excel calculated: the examples' stored values and `ss-proof-demo.json` come from
+  `tools/testing/make_proof_demo.py` (needs Excel on Windows; run it again when the quote example or its prices change).
+- `tools/testing/excel_answers.json` holds real Excel's answers for 240 formulas; `test_engine.js` checks them. Add cases when you add functions.
+- `server_code/Proof.py` patches the original .xlsx as text (inputs in, stored results out, full calculation on open). It must never
+  rewrite the rest of the file.
+- Input guards exist twice: `SE.guardProblem` (rt-formula.js) and `guard_problem` (rt-server.py.txt). Change both; `test_guards.py` compares them.
+- Quotes: every rule is in `Quotes.py`; answers name the version they are for. `tools/ui/quote.js` walks the whole path.
+
 ## Data safety in the generated app (rt-server.py.txt, rt-app.js)
 
 - Every op carries `was` (what the sender saw); `Store.conflicts()` refuses the batch and the app asks. New op types need a `was` check too.
+- `test_access.py` (roles, approvals, guards, undo, week) and `test_excel.py` (the Excel file) run the real server.py too: all three after any change to it.
 - `python -I tools/testing/test_safety.py` runs the real server.py through conflicts, double sends, restores, damaged copies,
   hard kills and moved columns. Run it after any change to rt-server.py.txt or the store in rt-app.js.
 - `settings.appId` names the app's data in a browser. Never derive it again from a title or file once it is set; copies drop it.

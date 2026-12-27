@@ -7,7 +7,7 @@ internet and nothing needs installing except Python. Below is everything it does
 WHAT IT IS
   index.html   One web page: the app (HTML, CSS, JavaScript, the data inline). No external scripts, fonts or
                trackers: it loads nothing from the internet.
-  server.py    One Python file, standard library only (Python 3.8+, no pip packages). Read it: about 1300 lines.
+  server.py    One Python file, standard library only (Python 3.8+, no pip packages). Read it: about 2800 lines.
                It serves index.html and keeps the shared data in SQLite.
 
 NETWORK
@@ -25,6 +25,11 @@ DATA
                          30 of each are kept. People can put one back from the app (Backups); it is logged by name
   Second copy            optional and off by default: --second-copy FOLDER, or a line in second-copy.txt, writes every
                          backup to that folder too (the only place outside this folder it can write to)
+  Excel file in step     optional and off by default (Tools, Working in Excel): one .xlsx next to server.py, read when
+                         somebody saves it and written when nobody has it open. It holds all sheets, whatever the
+                         people's access in the app, so protect the folder
+  People and access      optional and off by default: a PIN per person (stored salted and hashed) and rights per sheet,
+                         checked by the server on every request. --roles-off on this computer switches it off
   Simultaneous edits     each save carries the value the person started from; the server refuses it if that value has
                          changed since, and the person chooses. One server per folder (a second start stops itself)
   Activity log           who changed what (the name people type in, before and after values), in data/app.db;

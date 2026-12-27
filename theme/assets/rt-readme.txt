@@ -36,16 +36,27 @@ YOUR DATA
   second-copy.txt next to server.py with one line, a folder on another disk or a network folder, like  E:\Backups
   Every copy goes there too. After a broken disk: unzip the app on another computer, add the same second-copy.txt,
   start it, open Backups in the app and put the newest copy back.
+  Undo: Activity takes back one edit, or everything one macro did.
   Excel copy any time: in the app, Export > Excel workbook.
   Start over with the workbook's data:   python server.py --reset    (the old data is kept in data/backups)
   Moving to another computer: copy the whole folder, data folder included.
   A new version from Sheetsmith: replace index.html and server.py, keep the data folder. Your data stays.
   (Columns that moved in the workbook are matched by name; a copy is made before.)
 
+TOOLS INSIDE THE APP
+  People and access   a PIN per person, and per sheet who sees it, edits it or has to ask first (off until you use it)
+  Input guards        extra checks on what people type, paste, or run with a macro (off until you use them)
+  Phone forms         one address per list with big fields; a row typed without Wi-Fi waits and is sent once
+  Working in Excel    take a copy and bring it back, or keep one Excel file in this folder in step with the app.
+                      It is read when somebody saves it, and written when nobody has it open. It holds every sheet,
+                      so whoever can open this folder can read them all.
+  This week           what changed, on one page to print
+
 OPTIONS
   python server.py --port 9000      use another port
   python server.py --pin 4821       ask for a PIN before opening the app{{PIN_NOTE}}
   python server.py --owner 7305     ask for this code before a backup is put back
+  python server.py --roles-off      switch People and access off, if nobody gets in any more
   python server.py --second-copy E:\Backups    keep every backup in that folder too (instead of second-copy.txt)
   python server.py --no-browser     don't open a browser on this computer when it starts
 
@@ -55,7 +66,8 @@ WITHOUT THE SERVER
 
 KEEP IT SAFE
   Anyone who can reach this computer on the network can open the app, so use it on networks you trust
-  (home, office, shop, workshop) and set a PIN if you want to keep it to your team.
+  (home, office, shop, workshop). Set a PIN to keep it to your team, or switch on People and access to give
+  each person their own.
 
 WHAT CAME ACROSS FROM THE WORKBOOK
 {{REPORT}}

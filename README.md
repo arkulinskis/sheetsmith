@@ -23,11 +23,16 @@ scripts, README). Everyone on the same Wi-Fi then shares the app and its data. B
   - *Overview:* "Will my workbook convert?" (`SS.verdictView`): the answer, counts, the workbook folding into its app in 3D
     (`Components/SheetFold`, `theme/assets/ss-nd.js`), what to check, the screens. **Share this report** makes a public
     `#report/<token>` link (`Reports.py`: counts and names, never values; names can be left out; can be stopped).
+  - *Overview, Workbook health check:* broken today, links to other files, what stays behind, risks, effort (`SS.healthView`),
+    also in the shared report. **Ask us to do it** asks for a quote (below).
+  - *Proof:* every formula's stored Excel result next to ours, each difference with its cause (`SS.proof`, `ss-proof.js`); try own
+    numbers; a test workbook for the person's own Excel and the comparison when it comes back (`server_code/Proof.py`). We never run Excel.
   - *More, Use a newer version of the workbook:* same project, settings kept, `settings.appId` pinned (`replace_workbook`).
   - *Screens:* rename, reorder, re-icon, hide screens; per column: label, type (text, money, date, choice…), show/hide;
     card title and status-chip columns.
-  - *Rules:* data validation in plain words, conditional formats with swatches, functions used (supported or not), names.
-  - *Macros:* score ring, each procedure (Runs / Partly / Won't run, with reasons and lines), button labels and
+  - *Rules:* data validation in plain words, input guards suggested from the data (off / warn / refuse, `settings.guards`), conditional formats with swatches, functions used (supported or not), names.
+  - *Macros:* score ring, each procedure (Runs / Partly / Won't run, with reasons and lines), what each does in plain words
+    (`SE.vba.notes`, by rules, rewordable: `settings.notes`), button labels and
     on/off, highlighted code.
   - *Preview:* the real generated app in an iframe (memory only), computer or phone frame, light or dark, full window.
   - *Get the app:* name, subtitle, colour, which tables keep their rows, macros/events/view-only switches, PIN, port →
@@ -46,6 +51,10 @@ search + person filter, Download .csv) and each record's own **History**, PIN sc
 light/dark, add-to-home-screen. Modes: `server` (shared via server.py), `local` (opened as a file: this browser only),
 `preview` (in the studio).
 
+Its **Tools** page: People and access (a PIN per person; see / edit / ask first per sheet, enforced in server.py), Input guards,
+Phone forms (`#form/...`, offline rows sent once), Working in Excel (copy and bring back, or one file kept in step), This week
+(digest, print, copy, .ics reminder). Activity undoes one edit or a whole macro. Macro notes show before a macro runs.
+
 **server.py (stdlib only, Python 3.8+):** serves the app on the LAN and prints the address, SQLite storage
 (`data/app.db`), sync by revision (polling), activity log with names, old -> new values and the row each change touched
 (`/api/log?tb=&id=&who=&q=`, `/api/log.csv`; older data.db files get the new columns on start), daily backups (30 kept) that restore from the app's Backups page (all or one table, "before restore" copy first), conflicts
@@ -56,8 +65,12 @@ an optional second folder for every copy (`second-copy.txt` or `--second-copy`),
 **Price:** one own workbook is free and complete; lifetime access ($199 once, `lifetime_config.py`) removes the limit
 (`Projects._room`). Copies of examples don't count; a deleted project that was downloaded still counts. Off until a Stripe key is set.
 
+**Quotes** (`server_code/Quotes.py`, table `quotes`, page `#quote/<token>`): the project's owner asks, an admin writes the lines (starts
+with the $500 service, then the health check's findings without a price) and sends it; the client accepts or declines exactly that version
+with a typed name. Only the client's account and admins may open it, unless the admin allows anyone with the link. No payment, no email.
+
 **For admins** (`#admin`; your admin email (App Secret `admin_emails`) becomes an admin on first sign-in): overview (people, projects,
-downloads), **Projects** (all projects, search, delete), feedback inbox, users, demo data (the examples).
+downloads), **Projects** (all projects, search, delete), **Quotes**, feedback inbox, users, demo data (the examples).
 
 ## Setting it up in Anvil (once)
 
