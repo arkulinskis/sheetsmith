@@ -381,7 +381,7 @@ def read_sheet(pkg, path, strings, xfs, dxfs, theme, warnings, budget):
         except (TypeError, ValueError):
             continue
         hidden = col.get("hidden") in ("1", "true")
-        for c in range(lo, min(hi, MAX_COLS) + 1):
+        for c in range(max(1, lo), min(hi, MAX_COLS) + 1):
             sheet["colWidths"][col_letters(c)] = 0 if hidden else round(w, 1)
     shared = {}
     cut_rows = cut_cols = False
