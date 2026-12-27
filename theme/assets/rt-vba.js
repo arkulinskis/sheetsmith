@@ -2396,5 +2396,295 @@
     return { procs: procs, problems: problems, score: procs.length ? Math.round(100 * ok / procs.length) : 100, ok: ok, partial: procs.filter(function (p) { return p.status === 'partial'; }).length, no: procs.filter(function (p) { return p.status === 'no'; }).length };
   };
 
+  /* ------------------------------------------------------------------------------------------ notes in plain words */
+  /* What a macro reads, changes, asks and says, found by walking its parsed code (rules, no guessing). Whatever the rules
+     don't recognise is named with its line, so a note never claims more than it knows.
+     V.notes(modules, bp) -> {macro name in lower case: {name, module, reads, writes, adds, removes, other, says, asks, runs, unclear, sheets, text}} */
+  V.notes = function (modules, bp) {
+    var tables = {}, code = {}, procs = {}, order = [], out = {};
+    (bp && bp.tables || []).forEach(function (t) { tables[t.name.toLowerCase()] = t; });
+    (bp && bp.sheets || []).forEach(function (x) { if (x.code) code[x.code.toLowerCase()] = x.name; });
+    var names = {}; (bp && bp.names || []).forEach(function (n) { names[n.name.toLowerCase()] = n; });
+    (modules || []).forEach(function (src) {
+      if (src.kind === 'document' && src.sheet) code[src.name.toLowerCase()] = src.sheet;
+      var ast = V.parse(src.code || '', src.name);
+      ast.procs.forEach(function (p) { var x = { p: p, src: src, ast: ast, lines: String(src.code || '').split(/\r?\n/) }; order.push(x); if (!procs[p.lname]) procs[p.lname] = x; });
+    });
+    /* A text argument as people would read it: "Order " & n -> "Order ..." */
+    function words(n, consts) {
+      if (!n) return '';
+      if (n.t === 'lit') return typeof n.v === 'string' ? n.v : n.v == null ? '' : String(n.v);
+      if (n.t === 'paren') return words(n.a, consts);
+      if (n.t === 'bin' && (n.op === '&' || n.op === '+')) { var a = words(n.a, consts), b = words(n.b, consts); return a + b; }
+      if (n.t === 'id') { if (/^vb(crlf|newline|lf|cr|tab)$/.test(n.lname)) return ' '; if (consts && consts[n.lname] != null) return consts[n.lname]; }
+      return '\u2026';
+    }
+    function tidy(t) { return t.replace(/\s+/g, ' ').replace(/(\u2026\s*)+/g, '\u2026 ').replace(/\s+([.,?!)])/g, '$1').trim(); }
+
+    function study(x, stack) {
+      var p = x.p, key = x.src.name.toLowerCase() + '.' + p.lname;
+      if (x.note) return x.note;
+      var N = { name: p.name, module: x.src.name, reads: [], writes: [], adds: [], removes: [], other: [], says: [], asks: [], runs: [], checks: [], unclear: [], sheets: [] };
+      var put = function (list, v) { if (v && N[list].indexOf(v) < 0) N[list].push(v); };
+      var sheetSeen = function (o) { var sh = o && o.sheet; if (sh && !/^the /.test(sh) && N.sheets.indexOf(sh) < 0) N.sheets.push(sh); };
+      var line = p.line, unclear = function (why, at) { var l = at || line; put('unclear', 'line ' + l + (why ? ' (' + why + ')' : '') + ': ' + (x.lines[l - 1] || '').trim().slice(0, 90)); };
+      var scope = {}, consts = {}, withs = [];
+      x.ast.consts.forEach(function (c) { consts[c.name.toLowerCase()] = words(c.expr); });
+      p.params.forEach(function (q) { if (/range$/i.test(q.type || '') || q.name.toLowerCase() === 'target') scope[q.name.toLowerCase()] = { k: 'range', sheet: x.src.sheet || null, what: x.src.kind === 'document' ? 'the cell that was changed' : 'the cells it was given' }; });
+      var here = x.src.kind === 'document' && x.src.sheet ? x.src.sheet : 'the open sheet';
+      var lit = function (args, i) { var a = args[i || 0]; return a && a.e ? tidy(words(a.e, consts)) : ''; };
+      /* Where an object expression points: {k: sheet | table | col | rows | row | newrow | range | book | app | fmt | value, sheet, what} */
+      function at(n) {
+        if (!n) return withs[withs.length - 1] || null;
+        switch (n.t) {
+          case 'paren': return at(n.a);
+          case 'me': return x.src.sheet ? { k: 'sheet', sheet: x.src.sheet } : { k: 'book' };
+          case 'bracket': return { k: 'range', sheet: here, what: n.text };
+          case 'id': return byName(n.lname, [], null, n);
+          case 'member': return byName(n.name.toLowerCase(), [], n.obj ? at(n.obj) : withs[withs.length - 1] || null, n);
+          case 'call':
+            if (n.target.t === 'id') return byName(n.target.lname, n.args, null, n);
+            if (n.target.t === 'member') return byName(n.target.name.toLowerCase(), n.args, n.target.obj ? at(n.target.obj) : withs[withs.length - 1] || null, n);
+            return null;
+        }
+        return null;
+      }
+      function byName(nm, args, o, n) {
+        var sh = o && o.sheet || (o && o.k === 'sheet' ? o.sheet : null);
+        if (!o) {
+          if (scope[nm]) return args.length && scope[nm].k === 'range' ? { k: 'range', sheet: scope[nm].sheet, what: scope[nm].what } : scope[nm];
+          if (code[nm]) return { k: 'sheet', sheet: code[nm] };
+          if (nm === 'activesheet') return { k: 'sheet', sheet: here };
+          if (nm === 'activecell' || nm === 'selection') return { k: 'range', sheet: here, what: 'the selected cells' };
+          if (nm === 'thisworkbook' || nm === 'activeworkbook') return { k: 'book' };
+          if (nm === 'application') return { k: 'app' };
+          if (nm === 'worksheetfunction') return { k: 'app' };
+          sh = here;
+        }
+        if (o && o.k === 'fmt') return o;
+        if (nm === 'sheets' || nm === 'worksheets') {
+          if (!args.length) return { k: 'sheets' };
+          var sn = lit(args), hit = (bp && bp.sheets || []).filter(function (q) { return q.name.toLowerCase() === sn.toLowerCase(); })[0];
+          return { k: 'sheet', sheet: hit ? hit.name : /\u2026/.test(sn) || !sn ? 'the sheet it picks' : /^\d+$/.test(sn) && bp && bp.sheets[+sn - 1] ? bp.sheets[+sn - 1].name : sn };
+        }
+        if (nm === 'listobjects') {
+          if (!args.length) return { k: 'tables', sheet: sh };
+          var tn = lit(args), t = tables[tn.toLowerCase()] || (/^\d+$/.test(tn) ? (bp && bp.tables || []).filter(function (q) { return q.sheet === sh; })[+tn - 1] : null);
+          return t ? { k: 'table', sheet: t.sheet, table: t.name } : { k: 'table', sheet: sh, table: tn || 'a table' };
+        }
+        if (nm === 'range' || nm === 'cells' || nm === 'rows' || nm === 'columns' || nm === 'intersect' || nm === 'union') {
+          if (o && o.table && nm === 'range' && !args.length) return { k: 'rows', sheet: o.sheet, table: o.table };
+          var w = '', a0 = args.length ? lit(args) : '';
+          if (nm === 'range') {
+            var both = args.length > 1; w = a0;
+            var tref = /^([^\[\]]+)\[(?:\[#?[^\]]*\],)?\[?([^\]]*)\]?\]$/.exec(a0), nam = names[a0.toLowerCase()];
+            if (tables[a0.toLowerCase()]) return { k: 'rows', sheet: tables[a0.toLowerCase()].sheet, table: tables[a0.toLowerCase()].name };
+            if (tref && tables[tref[1].toLowerCase()]) return { k: 'col', sheet: tables[tref[1].toLowerCase()].sheet, table: tables[tref[1].toLowerCase()].name, col: tref[2] };
+            if (nam) { var ns = /^'?([^'!]+)'?!/.exec(nam.ref || ''); return { k: 'range', sheet: ns ? ns[1] : sh, what: nam.name }; }
+            if (/!/.test(a0)) { var q = a0.split('!'); return { k: 'range', sheet: q[0].replace(/'/g, ''), what: q[1] }; }
+            if (both || !w || /\u2026/.test(w)) w = /^([A-Z]{1,3})\u2026/.test(w) && !both ? 'column ' + /^([A-Z]{1,3})/.exec(w)[1] : 'cells it works out';
+          } else if (nm === 'cells') {
+            var c1 = args[1] && args[1].e, cl = c1 && c1.t === 'lit' ? (typeof c1.v === 'number' ? SE.colLetters(c1.v) : c1.v) : '', r1 = args[0] && args[0].e, rl = r1 && r1.t === 'lit' ? r1.v : null;
+            w = cl && rl ? cl + rl : cl ? 'column ' + cl : args.length ? 'cells it works out' : 'all cells';
+          } else w = nm === 'rows' ? (args.length ? (/\u2026/.test(a0) || !a0 ? 'a row' : 'row ' + a0) : 'rows') : nm === 'columns' ? (a0 && !/\u2026/.test(a0) ? 'column ' + a0 : 'a column') : 'cells it works out';
+          if (o && o.table) { var tc = nm === 'cells' && cl && tables[o.table.toLowerCase()], ti = tc && !o.col ? SE.colIndex(cl) - 1 : -1; return { k: o.k, sheet: o.sheet, table: o.table, col: o.col || (tc && tc.columns[ti] ? tc.columns[ti].name : undefined) }; }
+          if (nm === 'cells' && cl && !rl && (!o || o.k === 'sheet')) {  // a column of a sheet with a list in it: say the heading
+            var lt = (bp && bp.tables || []).filter(function (q) { return q.sheet === sh; }), lh = lt.length === 1 && SE.parseArea(lt[0].ref), li = lh ? SE.colIndex(cl) - lh.c1 : -1;
+            if (lh && lt[0].columns[li]) return { k: 'col', sheet: sh, table: lt[0].name, col: lt[0].columns[li].name };
+          }
+          if (o && o.k === 'range') return { k: 'range', sheet: o.sheet, what: o.what };
+          return { k: 'range', sheet: sh, what: w };
+        }
+        if (o) switch (nm) {
+          case 'listcolumns': return args.length ? { k: 'col', sheet: o.sheet, table: o.table, col: lit(args) } : { k: 'cols', sheet: o.sheet, table: o.table };
+          case 'listrows': return { k: args.length ? 'row' : 'listrows', sheet: o.sheet, table: o.table };
+          case 'databodyrange': case 'headerrowrange': case 'totalsrowrange': return { k: o.k === 'col' ? 'col' : 'rows', sheet: o.sheet, table: o.table, col: o.col };
+          case 'offset': case 'resize': case 'end': case 'entirerow': case 'entirecolumn': case 'specialcells': case 'currentregion': case 'usedrange': case 'areas': case 'item': case 'next': case 'previous':
+            if (o.k === 'sheet') return { k: 'range', sheet: o.sheet, what: 'everything on it' };
+            return nm === 'offset' && o.k === 'range' ? { k: 'range', sheet: o.sheet, what: /^cells near /.test(o.what) ? o.what : 'cells near ' + o.what } : nm === 'entirerow' ? { k: 'row', sheet: o.sheet, table: o.table, what: 'a row' } : o;
+          case 'find': return { k: 'range', sheet: o.sheet, table: o.table, col: o.col, what: 'the cell it finds', found: true };
+          case 'interior': case 'font': case 'borders': case 'columnwidth': case 'rowheight': case 'numberformat': case 'horizontalalignment': case 'wraptext': return { k: 'fmt', sheet: o.sheet, base: o };
+          case 'sort': case 'autofilter': return { k: 'sorter', sheet: o.sheet, table: o.table, base: o };
+          case 'add': return o.k === 'listrows' ? { k: 'newrow', sheet: o.sheet, table: o.table } : { k: 'value' };
+          case 'parent': return o.sheet ? { k: 'sheet', sheet: o.sheet } : o;
+        }
+        void n;
+        return { k: 'value', of: o };
+      }
+      function place(o) {
+        if (!o || !o.k) return '';
+        sheetSeen(o);
+        if (o.table) return (o.col && !/\u2026/.test(o.col) && !/^\d+$/.test(o.col) ? 'the column ' + o.col + ' of ' + o.table : o.col && /^\d+$/.test(o.col) && tables[o.table.toLowerCase()] && tables[o.table.toLowerCase()].columns[+o.col - 1] ? 'the column ' + tables[o.table.toLowerCase()].columns[+o.col - 1].name + ' of ' + o.table : 'the table ' + o.table);
+        if (o.k === 'sheet') return 'the sheet ' + o.sheet;
+        if (o.k === 'range' || o.k === 'row') return (o.what || 'cells') + (o.sheet ? (/^the /.test(o.sheet) ? ' on ' + o.sheet : ' on ' + o.sheet) : '');
+        return '';
+      }
+      var CELLS = { range: 1, rows: 1, col: 1, row: 1, newrow: 1 }, VALUEISH = /^(value|value2|formula|formula2|formular1c1|text|formulalocal)$/;
+      /* An expression whose value is used. */
+      function read(n) {
+        if (!n || typeof n !== 'object') return;
+        switch (n.t) {
+          case 'bin': {
+            var tv = n.op === '=' && [n.a, n.b].map(function (q) { return q.t === 'lit' && typeof q.v === 'string' && q.v ? q.v : null; }), tp = tv && (tv[1] ? n.a : tv[0] ? n.b : null);
+            if (tp) { while (tp.t === 'call' && tp.target.t === 'id' && /^(lcase|ucase|trim)$/.test(tp.target.lname) && tp.args[0]) tp = tp.args[0].e; var to = at(tp.t === 'member' && VALUEISH.test(tp.name.toLowerCase()) && tp.obj ? tp.obj : tp), tw = to && CELLS[to.k] ? place(to) : ''; if (tw) put('checks', tw + ' is \u201c' + (tv[1] || tv[0]) + '\u201d'); }
+            read(n.a); read(n.b); return;
+          }
+          case 'un': case 'paren': read(n.a); return;
+          case 'typeof': read(n.e); return;
+          case 'bracket': put('reads', place(at(n))); return;
+          case 'id': { var o = scope[n.lname]; if (o && CELLS[o.k]) put('reads', place(o)); else if (!o && procs[n.lname] && n.lname !== p.lname) runs(n.lname); return; }
+          case 'member': case 'call': {
+            var t = n.t === 'call' ? n.target : n, args = n.t === 'call' ? n.args : [], nm = (t.name || '').toLowerCase();
+            if (n.t === 'call') args.forEach(function (a) { read(a.e); });
+            if (t.t === 'id' && n.t === 'call') {
+              if (nm === 'msgbox') { msg(args); return; }
+              if (nm === 'inputbox') { put('asks', 'to type: \u201c' + lit(args) + '\u201d'); return; }
+              if (nm === 'createobject' || /^(shell|getobject|dir)$/.test(nm)) { if (!/dictionary/i.test(lit(args))) unclear('another program or file'); return; }
+              if (!scope[nm] && procs[nm] && nm !== p.lname) { runs(nm); return; }
+              if (!scope[nm] && !V.known(nm) && !consts[nm] && !/^(range|cells|rows|columns|sheets|worksheets|intersect|union)$/.test(nm) && !code[nm] && !vars[nm]) unclear('unknown ' + t.name);
+            }
+            if (t.t === 'member') {
+              var ob = t.obj ? at(t.obj) : withs[withs.length - 1];
+              if (nm === 'inputbox') { put('asks', 'to type: \u201c' + lit(args) + '\u201d'); return; }
+              if (ob && CELLS[ob.k] && (VALUEISH.test(nm) || nm === 'find' || nm === 'rows' || nm === 'cells')) { put('reads', place(ob)); }
+              if (t.obj && (!ob || ob.k === 'value')) read(t.obj);
+              if (ob && (ob.k === 'value' || CELLS[ob.k]) && t.obj && t.obj.t === 'call') t.obj.args.forEach(function (a) { read(a.e); });
+            }
+            var oo = at(n); if (oo && CELLS[oo.k]) put('reads', place(oo));
+          }
+        }
+      }
+      function runs(nm) {
+        var y = procs[nm]; if (!y || (stack || []).indexOf(nm) >= 0) return;
+        put('runs', y.p.name);
+        var z = study(y, (stack || []).concat(p.lname));
+        ['reads', 'writes', 'adds', 'removes', 'other', 'says', 'asks', 'checks', 'sheets'].forEach(function (k) { z[k].forEach(function (v) { put(k, v); }); });
+        z.unclear.forEach(function (v) { put('unclear', v.indexOf(' in ') === 0 ? v : y.p.name + ', ' + v); });
+      }
+      function msg(args) {
+        var text = lit(args), b = args[1] && args[1].e, yes = false;
+        (function look(n) { if (!n) return; if (n.t === 'id' && /^vb(yesno|yesnocancel|okcancel|retrycancel|abortretryignore)$/.test(n.lname)) yes = true; look(n.a); look(n.b); })(b);
+        if (b && b.t === 'lit' && typeof b.v === 'number' && b.v % 16) yes = true;
+        put(yes ? 'asks' : 'says', yes ? 'first: \u201c' + text + '\u201d' : '\u201c' + text + '\u201d');
+      }
+      var vars = {};
+      x.ast.vars.forEach(function (v) { vars[v.name.toLowerCase()] = 1; });
+      function assign(st) {
+        var tg = st.target, o;
+        if (st.set) {
+          o = at(st.expr); if (!o || o.k !== 'newrow') read(st.expr);
+          if (tg.t === 'id') { if (o && o.k !== 'value') scope[tg.lname] = o; else delete scope[tg.lname]; if (o && o.k === 'newrow') put('adds', 'a row to ' + place(o)); }
+          return;
+        }
+        read(st.expr);
+        if (tg.t === 'id') { if (scope[tg.lname] && CELLS[scope[tg.lname].k]) put('writes', place(scope[tg.lname])); else vars[tg.lname] = 1; if (st.expr.t === 'lit' && typeof st.expr.v === 'string') consts[tg.lname] = '\u2026'; return; }
+        if (tg.t === 'call') { tg.args.forEach(function (a) { read(a.e); }); if (tg.target.t === 'id' && vars[tg.target.lname]) return; }
+        if (tg.t === 'member') {
+          var nm = tg.name.toLowerCase(), base = tg.obj ? at(tg.obj) : withs[withs.length - 1];
+          if (base && base.k === 'fmt' || STUBBABLE[nm] || nm === 'numberformat') { put('other', 'changes how ' + (place(base && base.base || base) || 'cells') + (base && (base.base || base).table ? ' looks' : ' look')); return; }
+          if (base && base.k === 'app') { return; }  // screen updating and the like: nothing a person would notice
+          if (base && CELLS[base.k] && VALUEISH.test(nm)) { if (base.k !== 'newrow') put('writes', place(base)); else if (tg.obj.t !== 'member') put('writes', place(base)); return; }
+          if (base && base.k === 'sheet' && nm === 'visible') { put('other', 'shows or hides ' + place(base)); return; }
+          if (IGNORE_SET[nm]) return;
+          if (base && base.k === 'sorter') { put('other', 'sorts ' + (place(base.base) || 'the list')); return; }
+          if (base && base.k !== 'value') { unclear('sets ' + tg.name); return; }
+          return;
+        }
+        o = at(tg);
+        if (o && CELLS[o.k]) put('writes', place(o)); else if (tg.t !== 'call') unclear();
+      }
+      function act(st) {
+        var n = st.target, args = st.args || [], nm = (n.name || '').toLowerCase();
+        if (n.t === 'id') {
+          if (nm === 'msgbox') { msg(args); args.slice(1).forEach(function (a) { read(a.e); }); return; }
+          args.forEach(function (a) { read(a.e); });
+          if (procs[nm] && nm !== p.lname) { runs(nm); return; }
+          if (V.known(nm) || nm === 'calculate') return;
+          unclear('unknown ' + n.name); return;
+        }
+        args.forEach(function (a) { read(a.e); });
+        if (n.t !== 'member') { unclear(); return; }
+        var o = n.obj ? at(n.obj) : withs[withs.length - 1], w = place(o);
+        if (o && o.k === 'fmt') { put('other', 'changes how ' + (place(o.base) || 'cells') + ' look'); return; }
+        switch (nm) {
+          case 'clearcontents': case 'clear': put('removes', 'the contents of ' + w); return;
+          case 'delete': put('removes', o && (o.table || o.k === 'row') ? (o.k === 'row' || o.k === 'range' ? (o.table ? 'a row from ' + w : w) : w) : w || 'something it picks'); return;
+          case 'insert': put('adds', 'space at ' + w); return;
+          case 'add': if (o && o.k === 'listrows') { put('adds', 'a row to ' + w); return; } if (o && (o.k === 'sheets' || o.k === 'book')) { put('adds', 'a new sheet'); return; } if (!o || o.k === 'value') return; break;
+          case 'copy': put('reads', w); args.forEach(function (a) { var d = at(a.e); if (d && CELLS[d.k]) put('writes', place(d)); }); return;
+          case 'pastespecial': case 'paste': put('writes', w || 'the place it pastes to'); return;
+          case 'apply': case 'sort': put('other', 'sorts ' + (place(o && o.base || o) || 'the list')); return;
+          case 'autofilter': case 'showalldata': case 'advancedfilter': put('other', 'filters ' + (w || 'the list')); return;
+          case 'activate': case 'select': case 'goto': if (o && o.k === 'sheet') { sheetSeen(o); put('other', 'opens the screen of ' + o.sheet); } return;
+          case 'protect': case 'unprotect': put('other', 'locks or unlocks ' + (w || 'the workbook') + ' (that does nothing in the app)'); return;
+          case 'printout': case 'printpreview': case 'exportasfixedformat': put('other', 'prints ' + (w || 'the workbook')); return;
+          case 'save': put('other', 'saves the workbook (the app always saves)'); return;
+          case 'calculate': case 'autofit': case 'setrange': case 'print': case 'clearall': case 'remove': case 'removeall': return;
+          case 'removeduplicates': put('removes', 'double rows from ' + w); return;
+          case 'run': case 'ontime': { var rn = lit(args, nm === 'run' ? 0 : 1).toLowerCase().replace(/^.*[.!]/, ''); if (procs[rn]) { runs(rn); return; } break; }
+          case 'fillDown': case 'filldown': case 'fillright': case 'replace': put('writes', w); return;
+        }
+        if (o && o.k === 'app') return;
+        if (STUBBABLE[nm]) { put('other', 'changes how ' + (w || 'cells') + ' look'); return; }
+        if (!o || o.k === 'value' || o.k === 'sorter' || o.k === 'cols') { if (/fields$/i.test(nm) || !o || o.k === 'value') { if (n.obj && n.obj.t === 'id' && !vars[n.obj.lname] && !scope[n.obj.lname]) unclear('unknown ' + n.obj.name + '.' + n.name); return; } return; }
+        unclear(n.name + ' isn\u2019t covered');
+      }
+      function walk(list) {
+        (list || []).forEach(function (st) {
+          line = st.line || line;
+          switch (st.t) {
+            case 'unsupported': unclear(null, st.line); break;
+            case 'dim': st.vars.forEach(function (v) { vars[v.name.toLowerCase()] = 1; }); break;
+            case 'const': st.items.forEach(function (c) { consts[c.name.toLowerCase()] = words(c.expr); }); break;
+            case 'redim': st.items.forEach(function (c) { vars[c.name.toLowerCase()] = 1; }); break;
+            case 'assign': assign(st); break;
+            case 'callstmt': act(st); break;
+            case 'if': st.branches.forEach(function (b) { read(b.cond); walk(b.body); }); walk(st.elseBody); break;
+            case 'select': read(st.subject); st.cases.forEach(function (c) { c.tests.forEach(function (q) { read(q.e); read(q.a); read(q.b); }); walk(c.body); }); walk(st.elseBody); break;
+            case 'for': vars[st.v] = 1; read(st.from); read(st.to); walk(st.body); break;
+            case 'foreach': { var co = at(st.coll); read(st.coll); if (co) scope[st.v] = co.k === 'listrows' ? { k: 'row', sheet: co.sheet, table: co.table } : co.k === 'sheets' ? { k: 'sheet', sheet: 'the sheet it picks' } : co.k === 'tables' ? { k: 'table', sheet: co.sheet, table: 'a table' } : co; else vars[st.v] = 1; walk(st.body); break; }
+            case 'do': if (st.pre) read(st.pre.e); walk(st.body); if (st.post) read(st.post.e); break;
+            case 'with': { read(st.e); var wo = at(st.e); if (wo && wo.k === 'newrow') put('adds', 'a row to ' + place(wo)); withs.push(wo || { k: 'value' }); walk(st.body); withs.pop(); break; }
+          }
+        });
+      }
+      walk(p.body);
+      N.reads = N.reads.filter(function (v) { return v && N.writes.indexOf(v) < 0; });
+      N.text = sentence(N, x);
+      x.note = N; void key;
+      return N;
+    }
+    /* "the column A of T", "the column B of T" -> "A and B in T" */
+    function group(a) {
+      var by = {}, res = [];
+      a.forEach(function (v) { var m = /^the column (.+) of ([^ ]+)$/.exec(v); if (!m) { res.push(v); return; } if (!by[m[2]]) { by[m[2]] = []; res.push({ t: m[2] }); } by[m[2]].push(m[1]); });
+      return res.filter(function (v) { var m = typeof v === 'string' && /^the table (.+)$/.exec(v); return !(m && by[m[1]]); }).map(function (v) { return typeof v === 'string' ? v : plainList(by[v.t], 8) + ' in ' + v.t; });
+    }
+    function list(a, max) { return plainList(group(a), max); }
+    function plainList(a, max) { var b = a.slice(0, max || 5), more = a.length - b.length; return b.length > 1 && !more ? b.slice(0, -1).join(', ') + ' and ' + b[b.length - 1] : b.join(', ') + (more ? ' and ' + more + ' more' : ''); }
+    function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+    function sentence(N, x) {
+      var L = [];
+      if (N.asks.length) L.push('Asks ' + list(N.asks, 4) + '.');
+      if (N.adds.length) L.push('Adds ' + list(N.adds) + '.');
+      if (N.writes.length) L.push('Changes ' + list(N.writes) + '.');
+      if (N.removes.length) L.push('Takes out ' + list(N.removes) + '.');
+      if (N.checks.length) L.push('Looks where ' + list(N.checks) + '.');
+      if (N.reads.length) L.push('Reads ' + list(N.reads) + '.');
+      N.other.slice(0, 4).forEach(function (o) { L.push(cap(o) + '.'); });
+      if (N.says.length) L.push('Says ' + list(N.says, 3) + '.');
+      if (N.runs.length) L.push('Uses ' + list(N.runs) + ' on the way.');
+      if (!L.length) L.push(N.unclear.length ? '' : x.p.kind === 'function' ? 'Works out a value for formulas and other macros.' : 'Doesn\u2019t change anything.');
+      if (N.unclear.length) L.push('Not understood: ' + list(N.unclear, 6) + '.');
+      return L.filter(Boolean).join('\n');
+    }
+    order.forEach(function (x) { var N = study(x, []); if (!out[x.p.lname]) out[x.p.lname] = N; });
+    return out;
+  };
+  /* A function or statement VBA itself has (not one from an add-in). */
+  V.known = function (nm) { return !!(VB[nm] || GLOBAL_TYPES[nm] || nm in CONST); };
+  /* The sheets a macro (with the ones it uses) reads or changes. */
+  V.sheetsUsed = function (modules, name, bp) { var n = V.notes(modules, bp)[String(name).toLowerCase()]; return n ? n.sheets : []; };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = V;
 })(typeof window !== 'undefined' ? window : globalThis);
